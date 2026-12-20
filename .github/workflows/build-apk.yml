@@ -29,17 +29,22 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK & accept licenses
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Accept Android SDK licenses & prefetch SDK 37
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || true
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Prepare debug signing keystore
         run: |
           if [ -f debug.keystore ]; then
             echo "Using existing debug.keystore"
-          elif [ -f debug.keystore.base64 ] && base64 --decode debug.keystore.base64 > debug.keystore 2>/dev/null; then
+          elif [ -f debug.keystore.base64 ] && base64 --decode debug.keystore.base64 > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
             echo "Decoded debug.keystore from debug.keystore.base64"
           else
             rm -f debug.keystore
