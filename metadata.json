@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "GraphDesk",
+  "description": "Offline-first Android diagram studio with .drawio XML support, 16 shape libraries, multi-page tabs, layers, PNG/SVG/PDF export, and optional Google Drive sync.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

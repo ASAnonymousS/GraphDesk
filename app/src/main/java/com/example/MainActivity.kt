@@ -1,39 +1,218 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import com.example.ui.theme.MyApplicationTheme
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.model.ThemeMode
+import com.example.core.shapes.ExportManager
+import com.example.ui.editor.ConnectDriveDialog
+import com.example.ui.editor.EditorScreen
+import com.example.ui.hub.WorkspaceHubScreen
+import com.example.ui.settings.SettingsScreen
+import com.example.ui.theme.GraphDeskTheme
+import com.example.viewmodel.AppScreen
+import com.example.viewmodel.GraphDeskViewModel
+import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
-  override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
-    setContent {
-      MyApplicationTheme {
-        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-          Greeting(name = "Android", modifier = Modifier.padding(innerPadding))
+
+    private val viewModel: GraphDeskViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIncomingIntent(intent)
+
+        setContent {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val screen by viewModel.screen.collectAsStateWithLifecycle()
+            val diagrams by viewModel.diagrams.collectAsStateWithLifecycle()
+            val customLibraries by viewModel.customLibraries.collectAsStateWithLifecycle()
+            val filter by viewModel.hubFilter.collectAsStateWithLifecycle()
+            val search by viewModel.hubSearch.collectAsStateWithLifecycle()
+            val editorState by viewModel.editor.collectAsStateWithLifecycle()
+            val driveState by viewModel.drive.collectAsStateWithLifecycle()
+
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (settings.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+
+            val snackbarHostState = remember { SnackbarHostState() }
+            LaunchedEffect(Unit) {
+                viewModel.snackbar.collectLatest { msg ->
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
+
+            // Pending export options for SAF CreateDocument callbacks
+            var pendingSaveCompressed by remember { mutableStateOf(false) }
+            var pendingPngScale by remember { mutableIntStateOf(2) }
+            var pendingPngTransparent by remember { mutableStateOf(false) }
+            var pendingSvgIncludeBg by remember { mutableStateOf(true) }
+            var pendingPdfAllPages by remember { mutableStateOf(true) }
+
+            val openDrawioLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument(),
+            ) { uri ->
+                if (uri != null) viewModel.openSafDocument(uri)
+            }
+
+            val importLibraryLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument(),
+            ) { uri ->
+                if (uri != null) viewModel.importCustomLibrary(uri)
+            }
+
+            val saveDrawioLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/xml"),
+            ) { uri ->
+                if (uri != null) viewModel.saveAsToUri(uri, pendingSaveCompressed)
+            }
+
+            val exportPngLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("image/png"),
+            ) { uri ->
+                if (uri != null) viewModel.exportPngToUri(uri, pendingPngScale, pendingPngTransparent)
+            }
+
+            val exportSvgLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("image/svg+xml"),
+            ) { uri ->
+                if (uri != null) viewModel.exportSvgToUri(uri, pendingSvgIncludeBg)
+            }
+
+            val exportPdfLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/pdf"),
+            ) { uri ->
+                if (uri != null) viewModel.exportPdfToUri(uri, pendingPdfAllPages)
+            }
+
+            GraphDeskTheme(
+                darkTheme = isDark,
+                dynamicColor = settings.dynamicColor,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (screen) {
+                        AppScreen.HUB -> WorkspaceHubScreen(
+                            diagrams = diagrams,
+                            settings = settings,
+                            driveState = driveState,
+                            filter = filter,
+                            searchQuery = search,
+                            isDark = isDark,
+                            onFilterChange = viewModel::setHubFilter,
+                            onSearchChange = viewModel::setHubSearch,
+                            onNewDiagram = { viewModel.openNewDiagram() },
+                            onOpenFile = {
+                                openDrawioLauncher.launch(arrayOf("*/*"))
+                            },
+                            onOpenDiagram = viewModel::openDiagramRecord,
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onDeleteDiagram = viewModel::deleteDiagram,
+                            onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
+                            onToggleTheme = {
+                                viewModel.setThemeMode(if (isDark) ThemeMode.LIGHT else ThemeMode.DARK)
+                            },
+                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
+                            onRefreshDrive = { viewModel.refreshDriveFiles() },
+                            onOpenDriveFile = viewModel::openFromDrive,
+                        )
+                        AppScreen.EDITOR -> EditorScreen(
+                            state = editorState,
+                            settings = settings,
+                            customLibraries = customLibraries,
+                            isDark = isDark,
+                            vm = viewModel,
+                            onBack = { viewModel.navigateTo(AppScreen.HUB) },
+                            onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
+                            onRequestSaveAs = { compressed ->
+                                pendingSaveCompressed = compressed
+                                val base = ExportManager.sanitizeFileName(editorState.document.title)
+                                saveDrawioLauncher.launch("$base.drawio")
+                            },
+                            onRequestExportPng = { scale, tr ->
+                                pendingPngScale = scale
+                                pendingPngTransparent = tr
+                                val base = ExportManager.sanitizeFileName(editorState.document.title)
+                                exportPngLauncher.launch("$base.png")
+                            },
+                            onRequestExportSvg = { bg ->
+                                pendingSvgIncludeBg = bg
+                                val base = ExportManager.sanitizeFileName(editorState.document.title)
+                                exportSvgLauncher.launch("$base.svg")
+                            },
+                            onRequestExportPdf = { all ->
+                                pendingPdfAllPages = all
+                                val base = ExportManager.sanitizeFileName(editorState.document.title)
+                                exportPdfLauncher.launch("$base.pdf")
+                            },
+                            onRequestImportLibrary = {
+                                importLibraryLauncher.launch(arrayOf("*/*"))
+                            },
+                        )
+                        AppScreen.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            customLibraries = customLibraries,
+                            vm = viewModel,
+                            onBack = {
+                                viewModel.navigateTo(if (editorState.record != null) AppScreen.EDITOR else AppScreen.HUB)
+                            },
+                            onImportLibrary = { importLibraryLauncher.launch(arrayOf("*/*")) },
+                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
+                        )
+                    }
+
+                    if (driveState.showConnectDialog) {
+                        ConnectDriveDialog(
+                            driveState = driveState,
+                            onConnect = viewModel::connectDriveWithToken,
+                            onDismiss = { viewModel.showDriveConnectDialog(false) },
+                        )
+                    }
+
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 16.dp),
+                    )
+                }
+            }
         }
-      }
     }
-  }
-}
 
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-  Text(text = "Hello $name!", modifier = modifier)
-}
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
 
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-  MyApplicationTheme { Greeting("Android") }
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.data?.let { uri -> viewModel.openSafDocument(uri) }
+        }
+    }
 }

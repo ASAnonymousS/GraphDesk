@@ -1,0 +1,303 @@
+package com.example.ui.settings
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.core.model.AppSettings
+import com.example.core.model.CanvasBgStyle
+import com.example.core.model.GridPattern
+import com.example.core.model.ThemeMode
+import com.example.viewmodel.GraphDeskViewModel
+import com.example.viewmodel.ParsedCustomLibrary
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    customLibraries: List<ParsedCustomLibrary>,
+    vm: GraphDeskViewModel,
+    onBack: () -> Unit,
+    onImportLibrary: () -> Unit,
+    onConnectDrive: () -> Unit,
+) {
+    BackHandler { onBack() }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                title = { Text("Settings") },
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 28.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Appearance
+            item {
+                SettingsCard("Appearance & Theme") {
+                    Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.themeMode == mode,
+                                onClick = { vm.setThemeMode(mode) },
+                                label = { Text(mode.displayName) },
+                            )
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        SettingsSwitchRow(
+                            title = "Dynamic Material You colors",
+                            subtitle = "Match system wallpaper palette",
+                            checked = settings.dynamicColor,
+                            onCheckedChange = vm::setDynamicColor,
+                        )
+                    }
+                }
+            }
+
+            // Canvas & Grid
+            item {
+                SettingsCard("Canvas & Drafting Grid") {
+                    Text("Canvas Background", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CanvasBgStyle.entries.forEach { bg ->
+                            FilterChip(
+                                selected = settings.canvasBgStyle == bg,
+                                onClick = { vm.setCanvasBg(bg) },
+                                label = { Text(bg.displayName) },
+                            )
+                        }
+                    }
+                    Text("Grid Style", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GridPattern.entries.forEach { g ->
+                            FilterChip(
+                                selected = settings.gridPattern == g,
+                                onClick = { vm.setGridPattern(g) },
+                                label = { Text(g.displayName) },
+                            )
+                        }
+                    }
+                    Text("Grid Spacing: ${settings.gridSize.toInt()} px", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = settings.gridSize,
+                        onValueChange = vm::setGridSize,
+                        valueRange = 10f..40f,
+                        steps = 5,
+                    )
+                    SettingsSwitchRow(
+                        title = "Snap shapes to grid",
+                        subtitle = "Align positions cleanly when released",
+                        checked = settings.snapToGrid,
+                        onCheckedChange = vm::setSnapToGrid,
+                    )
+                    SettingsSwitchRow(
+                        title = "Smart alignment guides",
+                        subtitle = "Magnetic center guides while dragging",
+                        checked = settings.smartGuides,
+                        onCheckedChange = vm::setSmartGuides,
+                    )
+                }
+            }
+
+            // Files & Compression
+            item {
+                SettingsCard(".drawio Files & Export") {
+                    SettingsSwitchRow(
+                        title = "Compress .drawio XML by default",
+                        subtitle = "Raw DEFLATE + Base64 (smaller files)",
+                        checked = settings.defaultCompressed,
+                        onCheckedChange = vm::setDefaultCompressed,
+                    )
+                    Text("Default PNG Export Scale", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1, 2, 3).forEach { s ->
+                            FilterChip(
+                                selected = settings.defaultExportScale == s,
+                                onClick = { vm.setExportScale(s) },
+                                label = { Text("${s}x") },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Optional Google Drive Sync
+            item {
+                SettingsCard("Cloud Sync (Optional)") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (settings.driveConnected) Icons.Outlined.CloudDone else Icons.Outlined.Cloud,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (settings.driveConnected) "Connected to Google Drive" else "Offline-Only Mode",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = if (settings.driveConnected) settings.driveAccountEmail else "Optional OAuth sync for web app.diagrams.net files",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (settings.driveConnected) {
+                        SettingsSwitchRow(
+                            title = "Auto-mark Drive sync on save",
+                            subtitle = "Flags edited files as pending upload",
+                            checked = settings.driveAutoSync,
+                            onCheckedChange = vm::setDriveAutoSync,
+                        )
+                        OutlinedButton(
+                            onClick = { vm.disconnectDrive() },
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_disconnect_drive"),
+                        ) {
+                            Text("Disconnect & Stay Offline")
+                        }
+                    } else {
+                        Button(
+                            onClick = onConnectDrive,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_connect_drive"),
+                        ) {
+                            Text("Connect Google Drive")
+                        }
+                    }
+                }
+            }
+
+            // Custom Shape Libraries & Storage
+            item {
+                SettingsCard("Custom Shape Libraries & Storage") {
+                    Text(
+                        text = "${customLibraries.size} custom <mxlibrary> pack(s) imported offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onImportLibrary,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import .xml Shape Library")
+                    }
+                    HorizontalDivider()
+                    OutlinedButton(
+                        onClick = { vm.clearExportCache() },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Clear Temporary Export Cache")
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "GraphDesk v1.0 • Typography: Inter (SIL OFL), Plus Jakarta Sans & JetBrains Mono.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
