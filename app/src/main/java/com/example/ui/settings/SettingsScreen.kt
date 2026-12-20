@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.model.AppSettings
 import com.example.core.model.CanvasBgStyle
 import com.example.core.model.GridPattern
+import com.example.core.model.StylusTool
 import com.example.core.model.ThemeMode
 import com.example.viewmodel.GraphDeskViewModel
 import com.example.viewmodel.ParsedCustomLibrary
@@ -84,16 +87,17 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Appearance
+            // Appearance (includes AMOLED Black / Battery Saver mode)
             item {
                 SettingsCard("Appearance & Theme") {
                     Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeMode.entries.forEach { mode ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ThemeMode.entries) { mode ->
                             FilterChip(
                                 selected = settings.themeMode == mode,
                                 onClick = { vm.setThemeMode(mode) },
                                 label = { Text(mode.displayName) },
+                                modifier = Modifier.testTag("theme_chip_${mode.name.lowercase()}"),
                             )
                         }
                     }
@@ -105,10 +109,40 @@ fun SettingsScreen(
                             onCheckedChange = vm::setDynamicColor,
                         )
                     }
+                    SettingsSwitchRow(
+                        title = "White background behind library shapes",
+                        subtitle = "Off keeps icons transparent so more shapes fit",
+                        checked = settings.shapeLibraryWhiteBg,
+                        onCheckedChange = vm::setShapeLibraryWhiteBg,
+                    )
                 }
             }
 
-            // Canvas & Grid
+            // S-Pen & Stylus Input
+            item {
+                SettingsCard("S-Pen & Stylus") {
+                    SettingsSwitchRow(
+                        title = "S-Pen / Stylus mode",
+                        subtitle = "Finger touch always pans; stylus uses the tool below",
+                        checked = settings.stylusModeEnabled,
+                        onCheckedChange = vm::setStylusModeEnabled,
+                    )
+                    if (settings.stylusModeEnabled) {
+                        Text("Default Stylus Tool", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StylusTool.entries.forEach { st ->
+                                FilterChip(
+                                    selected = settings.stylusTool == st,
+                                    onClick = { vm.setStylusTool(st) },
+                                    label = { Text(st.displayName) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Canvas & Grid (Continuous grid spacing slider — no quantization!)
             item {
                 SettingsCard("Canvas & Drafting Grid") {
                     Text("Canvas Background", style = MaterialTheme.typography.labelLarge)
@@ -133,14 +167,13 @@ fun SettingsScreen(
                     }
                     Text("Grid Spacing: ${settings.gridSize.toInt()} px", style = MaterialTheme.typography.labelLarge)
                     Slider(
-                        value = settings.gridSize,
+                        value = settings.gridSize.coerceIn(4f, 60f),
                         onValueChange = vm::setGridSize,
-                        valueRange = 10f..40f,
-                        steps = 5,
+                        valueRange = 4f..60f,
                     )
                     SettingsSwitchRow(
                         title = "Snap shapes to grid",
-                        subtitle = "Align positions cleanly when released",
+                        subtitle = "Preserves exact smart-guide center alignment",
                         checked = settings.snapToGrid,
                         onCheckedChange = vm::setSnapToGrid,
                     )
@@ -175,9 +208,9 @@ fun SettingsScreen(
                 }
             }
 
-            // Optional Google Drive Sync
+            // Optional Google Account (native device picker)
             item {
-                SettingsCard("Cloud Sync (Optional)") {
+                SettingsCard("Google Account (Optional)") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = if (settings.driveConnected) Icons.Outlined.CloudDone else Icons.Outlined.Cloud,
@@ -187,11 +220,11 @@ fun SettingsScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (settings.driveConnected) "Connected to Google Drive" else "Offline-Only Mode",
+                                text = if (settings.driveConnected) "Google Account Linked" else "Offline-Only Mode",
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
-                                text = if (settings.driveConnected) settings.driveAccountEmail else "Optional OAuth sync for web app.diagrams.net files",
+                                text = if (settings.driveConnected) settings.driveAccountEmail else "Pick a Google account installed on your device",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -200,7 +233,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(4.dp))
                     if (settings.driveConnected) {
                         SettingsSwitchRow(
-                            title = "Auto-mark Drive sync on save",
+                            title = "Auto-mark sync on save",
                             subtitle = "Flags edited files as pending upload",
                             checked = settings.driveAutoSync,
                             onCheckedChange = vm::setDriveAutoSync,
@@ -216,7 +249,7 @@ fun SettingsScreen(
                             onClick = onConnectDrive,
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_connect_drive"),
                         ) {
-                            Text("Connect Google Drive")
+                            Text("Choose Google Account")
                         }
                     }
                 }
@@ -252,7 +285,7 @@ fun SettingsScreen(
 
             item {
                 Text(
-                    text = "GraphDesk v1.0 • Typography: Inter (SIL OFL), Plus Jakarta Sans & JetBrains Mono.",
+                    text = "GraphDesk v1.1 • Zoom up to 10,000% • Triple-tap blank canvas to add text.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),

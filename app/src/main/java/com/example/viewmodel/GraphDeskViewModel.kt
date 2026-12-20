@@ -22,6 +22,7 @@ import com.example.core.model.MxFileCodec
 import com.example.core.model.MxStyleParser
 import com.example.core.model.PointFData
 import com.example.core.model.RouteMode
+import com.example.core.model.StylusTool
 import com.example.core.model.SyncState
 import com.example.core.model.TextAlignMode
 import com.example.core.model.ThemeMode
@@ -34,6 +35,7 @@ import com.example.core.shapes.ShapeVectorRenderer
 import com.example.core.shapes.SvgExporter
 import com.example.data.DiagramRecord
 import com.example.data.DriveDiagramFile
+import com.example.data.FolderRecord
 import com.example.data.GoogleDriveClient
 import com.example.data.GraphDeskDatabase
 import com.example.data.GraphDeskRepository
@@ -93,10 +95,18 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _selectedFolderId = MutableStateFlow<String?>(null)
+    val selectedFolderId: StateFlow<String?> = _selectedFolderId.asStateFlow()
+
+    val folders: StateFlow<List<FolderRecord>> = repository.foldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val undoStack = ArrayDeque<MxDocument>()
     private val redoStack = ArrayDeque<MxDocument>()
     private var autosaveJob: Job? = null
     private var lastDeletedCells: List<DiagramCell> = emptyList()
+    private var snappedGuideX = false
+    private var snappedGuideY = false
 
     init {
         viewModelScope.launch { repository.seedTemplatesIfNeeded() }
@@ -190,12 +200,51 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         _editor.update { it.copy(activeTool = tool) }
     }
 
+    fun setSelectedFolder(folderId: String?) {
+        _selectedFolderId.value = folderId
+    }
+
+    fun createFolder(name: String) {
+        viewModelScope.launch {
+            val f = repository.createFolder(name)
+            emitToast("Created folder “${f.name}”")
+        }
+    }
+
+    fun renameFolder(folderId: String, name: String) {
+        viewModelScope.launch { repository.renameFolder(folderId, name) }
+    }
+
+    fun deleteFolder(folderId: String) {
+        viewModelScope.launch {
+            repository.deleteFolder(folderId)
+            if (_selectedFolderId.value == folderId) _selectedFolderId.value = null
+            emitToast("Removed folder (diagrams moved to All)")
+        }
+    }
+
+    fun moveDiagramToFolder(diagramId: String, folderId: String?) {
+        viewModelScope.launch {
+            repository.moveDiagramToFolder(diagramId, folderId)
+            emitToast(if (folderId == null) "Moved out of folder" else "Moved to folder")
+        }
+    }
+
+    fun toggleFullscreen() {
+        _editor.update { it.copy(isFullscreen = !it.isFullscreen) }
+    }
+
+    fun toggleLeftSidebar() {
+        _editor.update { it.copy(showLeftSidebar = !it.showLeftSidebar) }
+    }
+
     fun setOpenSheet(sheet: EditorSheet) {
         _editor.update { it.copy(openSheet = sheet) }
     }
 
     fun updateViewport(viewport: CanvasViewport) {
-        _editor.update { it.copy(viewport = viewport.copy(zoom = viewport.zoom.coerceIn(0.2f, 4.0f))) }
+        // Support zoom all the way from 5% up to 10,000% (100f)
+        _editor.update { it.copy(viewport = viewport.copy(zoom = viewport.zoom.coerceIn(0.05f, 100f))) }
     }
 
     fun fitToScreen(canvasWidthPx: Float, canvasHeightPx: Float) {
@@ -312,7 +361,8 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         val cell = VertexCell(
             id = newCellId("v"),
             parentId = activeLayer,
-            value = shape.defaultText,
+            // Never insert pre-written text inside newly dropped shapes
+            value = "",
             x = x,
             y = y,
             width = shape.defaultWidth,
@@ -395,7 +445,71 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         _editor.update { it.copy(editingLabelCellId = null) }
     }
 
+    fun reattachEdgeEndpoint(
+        edgeId: String,
+        isSourceEnd: Boolean,
+        newNodeId: String?,
+        point: PointFData,
+        anchor: PointFData?,
+    ) {
+        commitMutation { doc ->
+            doc.updatePage(doc.activePageId) { page ->
+                page.copy(
+                    cells = page.cells.map { c ->
+                        if (c is EdgeCell && c.id == edgeId) {
+                            if (isSourceEnd) {
+                                c.copy(
+                                    sourceId = newNodeId,
+                                    sourcePoint = point,
+                                    exitX = anchor?.x,
+                                    exitY = anchor?.y,
+                                )
+                            } else {
+                                c.copy(
+                                    targetId = newNodeId,
+                                    targetPoint = point,
+                                    entryX = anchor?.x,
+                                    entryY = anchor?.y,
+                                )
+                            }
+                        } else c
+                    }
+                )
+            }
+        }
+    }
+
+    fun setSelectedVertexGeometry(
+        x: Float? = null,
+        y: Float? = null,
+        width: Float? = null,
+        height: Float? = null,
+        rotation: Float? = null,
+    ) {
+        val selected = _editor.value.selectedCellIds
+        if (selected.isEmpty()) return
+        commitMutation { doc ->
+            doc.updatePage(doc.activePageId) { page ->
+                page.copy(
+                    cells = page.cells.map { c ->
+                        if (c is VertexCell && c.id in selected) {
+                            c.copy(
+                                x = x ?: c.x,
+                                y = y ?: c.y,
+                                width = (width ?: c.width).coerceAtLeast(16f),
+                                height = (height ?: c.height).coerceAtLeast(16f),
+                                rotation = rotation ?: c.rotation,
+                            )
+                        } else c
+                    }
+                )
+            }
+        }
+    }
+
     fun beginDragSnapshot() {
+        snappedGuideX = false
+        snappedGuideY = false
         pushUndoSnapshot()
     }
 
@@ -407,6 +521,9 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         val guides = mutableListOf<SmartGuideLine>()
         val otherVertices = state.document.activePage.cells.filterIsInstance<VertexCell>()
             .filter { it.id !in selected && it.parentId !in locked }
+
+        var hitGX = false
+        var hitGY = false
 
         val updatedDoc = state.document.updatePage(state.document.activePageId) { page ->
             page.copy(
@@ -420,13 +537,15 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                             otherVertices.forEach { other ->
                                 val oCx = other.x + other.width / 2f
                                 val oCy = other.y + other.height / 2f
-                                if (abs(myCx - oCx) < 6f) {
+                                if (!hitGX && abs(myCx - oCx) < 8f) {
                                     nx = oCx - cell.width / 2f
                                     guides.add(SmartGuideLine(true, oCx))
+                                    hitGX = true
                                 }
-                                if (abs(myCy - oCy) < 6f) {
+                                if (!hitGY && abs(myCy - oCy) < 8f) {
                                     ny = oCy - cell.height / 2f
                                     guides.add(SmartGuideLine(false, oCy))
+                                    hitGY = true
                                 }
                             }
                         }
@@ -435,23 +554,31 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             )
         }
+        snappedGuideX = hitGX
+        snappedGuideY = hitGY
         _editor.update { it.copy(document = updatedDoc, smartGuides = guides, isDirty = true) }
     }
 
     fun finishDragCommit() {
         val state = _editor.value
         val snap = settings.value.snapToGrid
+        // Preserve exact smart-guide center alignment; never overwrite center-aligned X/Y by snapping left edge!
         val finalDoc = if (snap) {
             state.document.updatePage(state.document.activePageId) { page ->
                 page.copy(
                     cells = page.cells.map { cell ->
                         if (cell is VertexCell && cell.id in state.selectedCellIds) {
-                            cell.copy(x = snapValue(cell.x), y = snapValue(cell.y))
+                            cell.copy(
+                                x = if (snappedGuideX) cell.x else snapValue(cell.x),
+                                y = if (snappedGuideY) cell.y else snapValue(cell.y),
+                            )
                         } else cell
                     }
                 )
             }
         } else state.document
+        snappedGuideX = false
+        snappedGuideY = false
         _editor.update {
             it.copy(
                 document = finalDoc,
@@ -880,6 +1007,9 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
     fun setSmartGuides(enabled: Boolean) { viewModelScope.launch { settingsStore.updateSmartGuides(enabled) } }
     fun setDefaultCompressed(enabled: Boolean) { viewModelScope.launch { settingsStore.updateDefaultCompressed(enabled) } }
     fun setExportScale(scale: Int) { viewModelScope.launch { settingsStore.updateExportScale(scale) } }
+    fun setShapeLibraryWhiteBg(enabled: Boolean) { viewModelScope.launch { settingsStore.updateShapeLibraryWhiteBg(enabled) } }
+    fun setStylusModeEnabled(enabled: Boolean) { viewModelScope.launch { settingsStore.updateStylusMode(enabled) } }
+    fun setStylusTool(tool: StylusTool) { viewModelScope.launch { settingsStore.updateStylusTool(tool) } }
     fun togglePinnedLibrary(id: String) { viewModelScope.launch { settingsStore.togglePinnedLibrary(id) } }
     fun clearExportCache() {
         viewModelScope.launch {
@@ -888,23 +1018,33 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // ---- Optional Google Drive Sync (Strictly Opt-In) ----
+    // ---- Optional Google Account Connection (Native Android Account Picker) ----
 
     fun showDriveConnectDialog(show: Boolean) {
         _drive.update { it.copy(showConnectDialog = show, error = null) }
     }
 
+    fun connectDriveWithAccount(email: String) {
+        val cleanEmail = email.trim()
+        if (cleanEmail.isEmpty()) return
+        viewModelScope.launch {
+            settingsStore.setDriveAccount(cleanEmail)
+            _drive.update { it.copy(showConnectDialog = false, error = null) }
+            emitToast("Linked Google account: $cleanEmail")
+        }
+    }
+
     fun connectDriveWithToken(rawToken: String) {
         val token = rawToken.trim()
         if (token.isEmpty()) {
-            _drive.update { it.copy(error = "Enter a valid Google OAuth access token.") }
+            _drive.update { it.copy(error = "Select a Google account from your device.") }
             return
         }
         viewModelScope.launch {
             _drive.update { it.copy(isLoading = true, error = null) }
             driveClient.verifyUserEmail(token)
                 .onSuccess { email ->
-                    settingsStore.setDriveSession(email, token)
+                    settingsStore.setDriveAccount(email, token)
                     _drive.update { it.copy(isLoading = false, showConnectDialog = false, error = null) }
                     emitToast("Connected Google Drive ($email)")
                     refreshDriveFiles(token)

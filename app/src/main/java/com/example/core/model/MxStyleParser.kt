@@ -27,10 +27,10 @@ object MxStyleParser {
         val map = parseMap(raw)
         val knownKeys = setOf(
             "shape", "fillColor", "strokeColor", "strokeWidth", "dashed", "dashPattern",
-            "opacity", "rounded", "shadow", "fontColor", "fontSize", "fontStyle", "align",
-            "swimlane", "container", "image", "ellipse", "rhombus", "triangle", "text",
-            "hexagon", "cloud", "actor", "note", "callout", "document", "cylinder",
-            "mxgraph.flowchart.decision", "mxgraph.flowchart.terminator",
+            "opacity", "rounded", "arcSize", "shadow", "fontColor", "fontSize", "fontStyle",
+            "fontFamily", "align", "swimlane", "container", "image", "ellipse", "rhombus",
+            "triangle", "text", "hexagon", "cloud", "actor", "note", "callout", "document",
+            "cylinder", "mxgraph.flowchart.decision", "mxgraph.flowchart.terminator",
         )
 
         val shapeKey = detectShapeKey(map)
@@ -44,12 +44,16 @@ object MxStyleParser {
         }
         val opacity = ((map["opacity"]?.toFloatOrNull() ?: 100f) / 100f).coerceIn(0.05f, 1f)
         val rounded = map["rounded"] == "1" || shapeKey == "rounded_rect" || shapeKey == "pill"
+        val cornerRadius = map["arcSize"]?.toFloatOrNull()?.coerceIn(0f, 50f) ?: 12f
         val shadow = map["shadow"] == "1"
         val fontColor = normalizeColor(map["fontColor"], default = "#1E293B")
-        val fontSize = map["fontSize"]?.toFloatOrNull()?.coerceIn(8f, 48f) ?: 13f
+        val fontSize = map["fontSize"]?.toFloatOrNull()?.coerceIn(8f, 64f) ?: 13f
+        val fontFamily = map["fontFamily"]?.takeIf { it.isNotBlank() } ?: "Inter"
         val fontStyleInt = map["fontStyle"]?.toIntOrNull() ?: 0
         val bold = (fontStyleInt and 1) != 0
         val italic = (fontStyleInt and 2) != 0
+        val underline = (fontStyleInt and 4) != 0
+        val strikethrough = (fontStyleInt and 8) != 0
         val align = TextAlignMode.fromDrawio(map["align"])
         val isContainer = map["container"] == "1" || map.containsKey("swimlane") || shapeKey == "swimlane" || shapeKey == "group_box"
         val imageUrl = map["image"]
@@ -64,11 +68,15 @@ object MxStyleParser {
             dashStyle = dashStyle,
             opacity = opacity,
             rounded = rounded,
+            cornerRadius = cornerRadius,
             shadow = shadow,
             fontColor = fontColor,
             fontSize = fontSize,
+            fontFamily = fontFamily,
             bold = bold,
             italic = italic,
+            underline = underline,
+            strikethrough = strikethrough,
             align = align,
             isContainer = isContainer,
             imageDataUrl = imageUrl,
@@ -216,7 +224,12 @@ object MxStyleParser {
         parts["gdShape"] = style.shapeKey
         parts["whiteSpace"] = "wrap"
         parts["html"] = "1"
-        if (style.rounded) parts["rounded"] = "1" else parts["rounded"] = "0"
+        if (style.rounded) {
+            parts["rounded"] = "1"
+            parts["arcSize"] = style.cornerRadius.toInt().toString()
+        } else {
+            parts["rounded"] = "0"
+        }
         if (style.shadow) parts["shadow"] = "1"
         if (style.isContainer) parts["container"] = "1"
         parts["fillColor"] = style.fillColor
@@ -235,7 +248,11 @@ object MxStyleParser {
         }
         parts["fontColor"] = style.fontColor
         parts["fontSize"] = style.fontSize.toInt().toString()
-        val fontStyle = (if (style.bold) 1 else 0) or (if (style.italic) 2 else 0)
+        parts["fontFamily"] = style.fontFamily
+        val fontStyle = (if (style.bold) 1 else 0) or
+            (if (style.italic) 2 else 0) or
+            (if (style.underline) 4 else 0) or
+            (if (style.strikethrough) 8 else 0)
         if (fontStyle != 0) parts["fontStyle"] = fontStyle.toString()
         parts["align"] = style.align.drawioValue
         style.imageDataUrl?.let { parts["image"] = it }

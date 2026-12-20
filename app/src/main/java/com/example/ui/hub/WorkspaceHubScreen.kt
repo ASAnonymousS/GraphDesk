@@ -1,8 +1,10 @@
 package com.example.ui.hub
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,9 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -45,9 +50,12 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -62,10 +70,14 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,9 +91,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.AppSettings
 import com.example.core.model.SyncState
-import com.example.core.model.ThemeMode
 import com.example.data.DiagramRecord
 import com.example.data.DriveDiagramFile
+import com.example.data.FolderRecord
 import com.example.ui.components.DiagramThumbnail
 import com.example.ui.theme.DirtyAmber
 import com.example.ui.theme.PaperCanvasBg
@@ -92,10 +104,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun WorkspaceHubScreen(
     diagrams: List<DiagramRecord>,
+    folders: List<FolderRecord>,
+    selectedFolderId: String?,
     settings: AppSettings,
     driveState: DriveUiState,
     filter: HubFilter,
@@ -103,6 +117,11 @@ fun WorkspaceHubScreen(
     isDark: Boolean,
     onFilterChange: (HubFilter) -> Unit,
     onSearchChange: (String) -> Unit,
+    onSelectFolder: (String?) -> Unit,
+    onCreateFolder: (String) -> Unit,
+    onRenameFolder: (String, String) -> Unit,
+    onDeleteFolder: (String) -> Unit,
+    onMoveDiagramToFolder: (diagramId: String, folderId: String?) -> Unit,
     onNewDiagram: () -> Unit,
     onOpenFile: () -> Unit,
     onOpenDiagram: (DiagramRecord) -> Unit,
@@ -114,11 +133,15 @@ fun WorkspaceHubScreen(
     onRefreshDrive: () -> Unit,
     onOpenDriveFile: (DriveDiagramFile) -> Unit,
 ) {
+    var createFolderOpen by remember { mutableStateOf(false) }
+    var renamingFolder by remember { mutableStateOf<FolderRecord?>(null) }
+    var folderMenuForId by remember { mutableStateOf<String?>(null) }
+
     val visibleFilters = remember(settings.driveConnected) {
         if (settings.driveConnected) HubFilter.entries else HubFilter.entries.filterNot { it == HubFilter.DRIVE }
     }
 
-    val filteredDiagrams = remember(diagrams, filter, searchQuery) {
+    val filteredDiagrams = remember(diagrams, filter, searchQuery, selectedFolderId) {
         val q = searchQuery.trim().lowercase()
         diagrams.filter { rec ->
             val matchesFilter = when (filter) {
@@ -128,8 +151,9 @@ fun WorkspaceHubScreen(
                 HubFilter.TEMPLATES -> rec.isTemplate
                 HubFilter.DRIVE -> rec.driveFileId != null
             }
+            val matchesFolder = selectedFolderId == null || (!rec.isTemplate && rec.folderId == selectedFolderId)
             val matchesQuery = q.isEmpty() || rec.title.lowercase().contains(q) || rec.category.lowercase().contains(q)
-            matchesFilter && matchesQuery
+            matchesFilter && matchesFolder && matchesQuery
         }
     }
 
@@ -147,9 +171,11 @@ fun WorkspaceHubScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                             )
                             Text(
-                                text = if (settings.driveConnected) "Offline + Drive ready" else stringResource(R.string.tagline_offline),
+                                text = if (settings.driveConnected) "Linked: ${settings.driveAccountEmail}" else stringResource(R.string.tagline_offline),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -161,7 +187,7 @@ fun WorkspaceHubScreen(
                     ) {
                         Icon(
                             imageVector = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                            contentDescription = "Toggle light or dark mode",
+                            contentDescription = "Cycle light, dark, and AMOLED mode",
                         )
                     }
                     IconButton(
@@ -202,7 +228,7 @@ fun WorkspaceHubScreen(
         ) {
             // Search & Quick Actions
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = onSearchChange,
@@ -265,13 +291,14 @@ fun WorkspaceHubScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (settings.driveConnected) "Drive Files" else "Drive Sync",
+                                text = if (settings.driveConnected) "Drive Files" else "Google Acct",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
+                    // Filter chips
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(visibleFilters) { chip ->
                             FilterChip(
@@ -285,11 +312,87 @@ fun WorkspaceHubScreen(
                             )
                         }
                     }
+
+                    // Folders organization strip (create, filter, long-press to rename/delete)
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedFolderId == null,
+                                onClick = { onSelectFolder(null) },
+                                label = { Text("All Folders") },
+                                leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("folder_chip_all"),
+                            )
+                        }
+                        items(folders, key = { it.id }) { folder ->
+                            val count = diagrams.count { !it.isTemplate && it.folderId == folder.id }
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selectedFolderId == folder.id) MaterialTheme.colorScheme.secondaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    contentColor = if (selectedFolderId == folder.id) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .combinedClickable(
+                                            onClick = { onSelectFolder(if (selectedFolderId == folder.id) null else folder.id) },
+                                            onLongClick = { folderMenuForId = folder.id },
+                                        )
+                                        .testTag("folder_chip_${folder.id}"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text("${folder.name} ($count)", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = folderMenuForId == folder.id,
+                                    onDismissRequest = { folderMenuForId = null },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Rename Folder") },
+                                        leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                        onClick = {
+                                            folderMenuForId = null
+                                            renamingFolder = folder
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Folder") },
+                                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
+                                        onClick = {
+                                            folderMenuForId = null
+                                            onDeleteFolder(folder.id)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            FilledTonalButton(
+                                onClick = { createFolderOpen = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier.height(40.dp).testTag("create_folder_button"),
+                            ) {
+                                Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("New Folder")
+                            }
+                        }
+                    }
                 }
             }
 
             // Friendly illustrated hero banner when user hasn't created any offline diagrams yet
-            if (userDiagramsCount == 0 && filter != HubFilter.TEMPLATES && filter != HubFilter.DRIVE && searchQuery.isEmpty()) {
+            if (userDiagramsCount == 0 && filter != HubFilter.TEMPLATES && filter != HubFilter.DRIVE && searchQuery.isEmpty() && selectedFolderId == null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     OutlinedCard(
                         shape = RoundedCornerShape(22.dp),
@@ -333,7 +436,7 @@ fun WorkspaceHubScreen(
                 }
             }
 
-            // Diagrams & Templates section header
+            // Section Header
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier
@@ -342,8 +445,9 @@ fun WorkspaceHubScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val activeFolderName = folders.firstOrNull { it.id == selectedFolderId }?.name
                     Text(
-                        text = when (filter) {
+                        text = activeFolderName ?: when (filter) {
                             HubFilter.TEMPLATES -> "Starter Templates"
                             HubFilter.FAVORITES -> "Favorites"
                             HubFilter.RECENT -> "Your Diagrams"
@@ -378,7 +482,7 @@ fun WorkspaceHubScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "No matching diagrams yet",
+                                text = if (selectedFolderId != null) "This folder is empty" else "No matching diagrams yet",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -389,14 +493,74 @@ fun WorkspaceHubScreen(
                 items(filteredDiagrams, key = { it.id }) { record ->
                     DiagramGridCard(
                         record = record,
+                        folders = folders,
                         onOpen = { onOpenDiagram(record) },
                         onToggleFavorite = { onToggleFavorite(record) },
+                        onMoveToFolder = { fid -> onMoveDiagramToFolder(record.id, fid) },
                         onDelete = { onDeleteDiagram(record) },
                     )
                 }
             }
         }
     }
+
+    if (createFolderOpen) {
+        FolderNameDialog(
+            title = "New Folder",
+            initialName = "",
+            onConfirm = {
+                onCreateFolder(it)
+                createFolderOpen = false
+            },
+            onDismiss = { createFolderOpen = false },
+        )
+    }
+
+    renamingFolder?.let { f ->
+        FolderNameDialog(
+            title = "Rename Folder",
+            initialName = f.name,
+            onConfirm = {
+                onRenameFolder(f.id, it)
+                renamingFolder = null
+            },
+            onDismiss = { renamingFolder = null },
+        )
+    }
+}
+
+@Composable
+private fun FolderNameDialog(
+    title: String,
+    initialName: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Folder name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("folder_name_input"),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
@@ -437,7 +601,7 @@ private fun DriveFilesSection(
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
                 driveState.files.isEmpty() -> Text(
-                    text = "No .drawio or .xml files found yet. Save any diagram to Google Drive from the editor.",
+                    text = "Linked locally to $email. Your diagrams remain fully saved offline on this device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
@@ -473,10 +637,13 @@ private fun DriveFilesSection(
 @Composable
 private fun DiagramGridCard(
     record: DiagramRecord,
+    folders: List<FolderRecord>,
     onOpen: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onMoveToFolder: (String?) -> Unit,
     onDelete: () -> Unit,
 ) {
+    var moveMenuOpen by remember { mutableStateOf(false) }
     val dateLabel = remember(record.modifiedAt) {
         SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(record.modifiedAt))
     }
@@ -504,7 +671,6 @@ private fun DiagramGridCard(
                         .fillMaxSize()
                         .padding(6.dp),
                 )
-                // Badge pill (Template / Page count / Sync)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -558,7 +724,7 @@ private fun DiagramGridCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, bottom = 6.dp),
+                    .padding(start = 12.dp, end = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -587,6 +753,40 @@ private fun DiagramGridCard(
                     )
                 }
                 if (!record.isTemplate) {
+                    if (folders.isNotEmpty()) {
+                        Box {
+                            IconButton(
+                                onClick = { moveMenuOpen = true },
+                                modifier = Modifier.testTag("move_folder_${record.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DriveFileMove,
+                                    contentDescription = "Move to folder",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            DropdownMenu(expanded = moveMenuOpen, onDismissRequest = { moveMenuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("No Folder (Root)") },
+                                    onClick = {
+                                        moveMenuOpen = false
+                                        onMoveToFolder(null)
+                                    },
+                                )
+                                folders.forEach { folder ->
+                                    DropdownMenuItem(
+                                        text = { Text(folder.name) },
+                                        leadingIcon = { Icon(Icons.Outlined.Folder, null) },
+                                        onClick = {
+                                            moveMenuOpen = false
+                                            onMoveToFolder(folder.id)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier.testTag("delete_${record.id}"),

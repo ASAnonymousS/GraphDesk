@@ -21,9 +21,11 @@ class GraphDeskRepository(
 ) {
     private val diagramDao = db.diagramDao()
     private val libraryDao = db.customLibraryDao()
+    private val folderDao = db.folderDao()
 
     val diagramsFlow: Flow<List<DiagramRecord>> = diagramDao.observeAll()
     val customLibrariesFlow: Flow<List<CustomLibraryRecord>> = libraryDao.observeAll()
+    val foldersFlow: Flow<List<FolderRecord>> = folderDao.observeAll()
 
     suspend fun seedTemplatesIfNeeded() = withContext(Dispatchers.IO) {
         if (diagramDao.countTemplates() > 0) return@withContext
@@ -116,6 +118,25 @@ class GraphDeskRepository(
 
     suspend fun toggleFavorite(record: DiagramRecord) {
         diagramDao.setFavorite(record.id, !record.isFavorite)
+    }
+
+    suspend fun moveDiagramToFolder(diagramId: String, folderId: String?) {
+        diagramDao.setFolder(diagramId, folderId)
+    }
+
+    suspend fun createFolder(name: String): FolderRecord {
+        val folder = FolderRecord(id = newCellId("fld"), name = name.trim().ifEmpty { "Folder" })
+        folderDao.upsert(folder)
+        return folder
+    }
+
+    suspend fun renameFolder(id: String, name: String) {
+        folderDao.rename(id, name.trim().ifEmpty { return })
+    }
+
+    suspend fun deleteFolder(id: String) {
+        diagramDao.clearFolder(id)
+        folderDao.deleteById(id)
     }
 
     suspend fun deleteRecord(id: String) = diagramDao.deleteById(id)

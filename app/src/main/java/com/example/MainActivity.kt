@@ -1,5 +1,7 @@
 package com.example
 
+import android.accounts.AccountManager
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -48,6 +50,8 @@ class MainActivity : ComponentActivity() {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val screen by viewModel.screen.collectAsStateWithLifecycle()
             val diagrams by viewModel.diagrams.collectAsStateWithLifecycle()
+            val folders by viewModel.folders.collectAsStateWithLifecycle()
+            val selectedFolderId by viewModel.selectedFolderId.collectAsStateWithLifecycle()
             val customLibraries by viewModel.customLibraries.collectAsStateWithLifecycle()
             val filter by viewModel.hubFilter.collectAsStateWithLifecycle()
             val search by viewModel.hubSearch.collectAsStateWithLifecycle()
@@ -55,10 +59,11 @@ class MainActivity : ComponentActivity() {
             val driveState by viewModel.drive.collectAsStateWithLifecycle()
 
             val systemDark = isSystemInDarkTheme()
+            val isAmoled = settings.themeMode == ThemeMode.AMOLED
             val isDark = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> systemDark
                 ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.AMOLED -> true
             }
 
             val snackbarHostState = remember { SnackbarHostState() }
@@ -66,6 +71,31 @@ class MainActivity : ComponentActivity() {
                 viewModel.snackbar.collectLatest { msg ->
                     snackbarHostState.showSnackbar(msg)
                 }
+            }
+
+            // Native Android Google Account Picker (shows accounts installed on the device)
+            val googleAccountPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                if (result.resultCode == Activity.RESULT_OK) {
+                    val accountName = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+                    if (!accountName.isNullOrBlank()) {
+                        viewModel.connectDriveWithAccount(accountName)
+                    }
+                }
+            }
+
+            fun launchGoogleAccountPicker() {
+                val intent = AccountManager.newChooseAccountIntent(
+                    null,
+                    null,
+                    arrayOf("com.google"),
+                    null,
+                    null,
+                    null,
+                    null,
+                )
+                googleAccountPickerLauncher.launch(intent)
             }
 
             // Pending export options for SAF CreateDocument callbacks
@@ -113,12 +143,15 @@ class MainActivity : ComponentActivity() {
 
             GraphDeskTheme(
                 darkTheme = isDark,
+                amoled = isAmoled,
                 dynamicColor = settings.dynamicColor,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (screen) {
                         AppScreen.HUB -> WorkspaceHubScreen(
                             diagrams = diagrams,
+                            folders = folders,
+                            selectedFolderId = selectedFolderId,
                             settings = settings,
                             driveState = driveState,
                             filter = filter,
@@ -126,6 +159,11 @@ class MainActivity : ComponentActivity() {
                             isDark = isDark,
                             onFilterChange = viewModel::setHubFilter,
                             onSearchChange = viewModel::setHubSearch,
+                            onSelectFolder = viewModel::setSelectedFolder,
+                            onCreateFolder = viewModel::createFolder,
+                            onRenameFolder = viewModel::renameFolder,
+                            onDeleteFolder = viewModel::deleteFolder,
+                            onMoveDiagramToFolder = viewModel::moveDiagramToFolder,
                             onNewDiagram = { viewModel.openNewDiagram() },
                             onOpenFile = {
                                 openDrawioLauncher.launch(arrayOf("*/*"))
@@ -135,9 +173,15 @@ class MainActivity : ComponentActivity() {
                             onDeleteDiagram = viewModel::deleteDiagram,
                             onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
                             onToggleTheme = {
-                                viewModel.setThemeMode(if (isDark) ThemeMode.LIGHT else ThemeMode.DARK)
+                                val next = when (settings.themeMode) {
+                                    ThemeMode.LIGHT -> ThemeMode.DARK
+                                    ThemeMode.DARK -> ThemeMode.AMOLED
+                                    ThemeMode.AMOLED -> ThemeMode.LIGHT
+                                    ThemeMode.SYSTEM -> if (systemDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                }
+                                viewModel.setThemeMode(next)
                             },
-                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
+                            onConnectDrive = { launchGoogleAccountPicker() },
                             onRefreshDrive = { viewModel.refreshDriveFiles() },
                             onOpenDriveFile = viewModel::openFromDrive,
                         )
@@ -182,14 +226,19 @@ class MainActivity : ComponentActivity() {
                                 viewModel.navigateTo(if (editorState.record != null) AppScreen.EDITOR else AppScreen.HUB)
                             },
                             onImportLibrary = { importLibraryLauncher.launch(arrayOf("*/*")) },
-                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
+                            onConnectDrive = { launchGoogleAccountPicker() },
                         )
                     }
 
                     if (driveState.showConnectDialog) {
                         ConnectDriveDialog(
                             driveState = driveState,
-                            onConnect = viewModel::connectDriveWithToken,
+                            linkedEmail = settings.driveAccountEmail,
+                            onLaunchAccountPicker = { launchGoogleAccountPicker() },
+                            onDisconnect = {
+                                viewModel.disconnectDrive()
+                                viewModel.showDriveConnectDialog(false)
+                            },
                             onDismiss = { viewModel.showDriveConnectDialog(false) },
                         )
                     }

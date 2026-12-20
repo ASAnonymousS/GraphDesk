@@ -126,9 +126,9 @@ object ShapeVectorRenderer {
     }
 
     fun drawShapePreview(canvas: Canvas, shapeDef: ShapeDef, width: Float, height: Float) {
-        val pad = min(width, height) * 0.14f
-        val availW = (width - pad * 2f).coerceAtLeast(12f)
-        val availH = (height - pad * 2f).coerceAtLeast(12f)
+        val pad = min(width, height) * 0.08f
+        val availW = (width - pad * 2f).coerceAtLeast(10f)
+        val availH = (height - pad * 2f).coerceAtLeast(10f)
         val scale = min(availW / shapeDef.defaultWidth, availH / shapeDef.defaultHeight)
         val w = shapeDef.defaultWidth * scale
         val h = shapeDef.defaultHeight * scale
@@ -794,10 +794,11 @@ object ShapeVectorRenderer {
                 canvas.drawRoundRect(bar, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = strokeColor })
             }
             else -> {
-                val radius = if (s.rounded) min(16f, min(rect.width(), rect.height()) * 0.26f) else 2f
+                val radius = if (s.rounded) {
+                    min(rect.width(), rect.height()) * (s.cornerRadius.coerceIn(0f, 50f) / 100f)
+                } else 0f
                 if (hasFill) canvas.drawRoundRect(rect, radius, radius, fillPaint)
                 if (hasStroke) canvas.drawRoundRect(rect, radius, radius, strokePaint)
-                // Optional UML/ER horizontal compartment lines are rendered in drawVertexLabel
             }
         }
 
@@ -852,10 +853,17 @@ object ShapeVectorRenderer {
             s.italic -> Typeface.ITALIC
             else -> Typeface.NORMAL
         }
+        val baseTypeface = when {
+            s.fontFamily.contains("mono", true) || s.fontFamily.contains("jetbrains", true) -> Typeface.MONOSPACE
+            s.fontFamily.contains("serif", true) || s.fontFamily.contains("georgia", true) -> Typeface.SERIF
+            else -> Typeface.SANS_SERIF
+        }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
             textSize = s.fontSize
-            typeface = Typeface.create(Typeface.SANS_SERIF, tfStyle)
+            typeface = Typeface.create(baseTypeface, tfStyle)
+            isUnderlineText = s.underline
+            isStrikeThruText = s.strikethrough
         }
 
         val lines = cell.value.split('\n')
@@ -895,9 +903,9 @@ object ShapeVectorRenderer {
                 return@forEachIndexed
             }
             paint.typeface = if (idx == 0 && (s.shapeKey.startsWith("uml_") || s.shapeKey == "er_entity")) {
-                Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                Typeface.create(baseTypeface, Typeface.BOLD)
             } else {
-                Typeface.create(Typeface.SANS_SERIF, tfStyle)
+                Typeface.create(baseTypeface, tfStyle)
             }
             paint.textAlign = when (s.align) {
                 TextAlignMode.LEFT -> Paint.Align.LEFT
@@ -924,21 +932,38 @@ object ShapeVectorRenderer {
         val srcV = edge.sourceId?.let { vertexMap[it] }
         val tgtV = edge.targetId?.let { vertexMap[it] }
 
+        // Draw.io style dynamic perimeter attachment: floating connectors connect cleanly
+        // along the shortest path between the closest sides of source and target nodes.
         val srcPt = when {
             srcV != null && edge.exitX != null && edge.exitY != null ->
                 PointFData(srcV.x + srcV.width * edge.exitX, srcV.y + srcV.height * edge.exitY)
-            srcV != null && tgtV != null -> nearestPort(srcV, PointFData(tgtV.x + tgtV.width / 2f, tgtV.y + tgtV.height / 2f))
+            srcV != null && tgtV != null -> nearestPortToVertex(srcV, tgtV)
             srcV != null -> nearestPort(srcV, edge.targetPoint)
             else -> edge.sourcePoint
         }
         val tgtPt = when {
             tgtV != null && edge.entryX != null && edge.entryY != null ->
                 PointFData(tgtV.x + tgtV.width * edge.entryX, tgtV.y + tgtV.height * edge.entryY)
-            tgtV != null && srcV != null -> nearestPort(tgtV, srcPt)
-            tgtV != null -> nearestPort(tgtV, edge.sourcePoint)
+            tgtV != null && srcV != null -> nearestPortToVertex(tgtV, srcV)
+            tgtV != null -> nearestPort(tgtV, srcPt)
             else -> edge.targetPoint
         }
         return srcPt to tgtPt
+    }
+
+    /** Returns the port on `from` closest to the center/perimeter of `to` (exact draw.io behavior). */
+    private fun nearestPortToVertex(from: VertexCell, to: VertexCell): PointFData {
+        val fromCx = from.x + from.width / 2f
+        val fromCy = from.y + from.height / 2f
+        val toCx = to.x + to.width / 2f
+        val toCy = to.y + to.height / 2f
+        val dx = toCx - fromCx
+        val dy = toCy - fromCy
+        return if (kotlin.math.abs(dx / from.width.coerceAtLeast(1f)) >= kotlin.math.abs(dy / from.height.coerceAtLeast(1f))) {
+            if (dx >= 0f) PointFData(from.x + from.width, fromCy) else PointFData(from.x, fromCy)
+        } else {
+            if (dy >= 0f) PointFData(fromCx, from.y + from.height) else PointFData(fromCx, from.y)
+        }
     }
 
     fun nearestPort(vertex: VertexCell, target: PointFData): PointFData {
@@ -946,6 +971,23 @@ object ShapeVectorRenderer {
             PointFData(vertex.x + vertex.width * port.fx, vertex.y + vertex.height * port.fy)
         }.minByOrNull { hypot(it.x - target.x, it.y - target.y) }
             ?: PointFData(vertex.x + vertex.width / 2f, vertex.y + vertex.height / 2f)
+    }
+
+    /** Finds the closest node to a floating pointer coordinate within `snapMarginWorld` (draw.io auto-snap). */
+    fun findClosestVertexForSnap(
+        vertices: List<VertexCell>,
+        point: PointFData,
+        snapMarginWorld: Float,
+    ): VertexCell? {
+        return vertices.minByOrNull { v ->
+            val dx = max(0f, max(v.x - point.x, point.x - (v.x + v.width)))
+            val dy = max(0f, max(v.y - point.y, point.y - (v.y + v.height)))
+            hypot(dx, dy)
+        }?.takeIf { v ->
+            val dx = max(0f, max(v.x - point.x, point.x - (v.x + v.width)))
+            val dy = max(0f, max(v.y - point.y, point.y - (v.y + v.height)))
+            hypot(dx, dy) <= snapMarginWorld
+        }
     }
 
     fun buildEdgePath(edge: EdgeCell, start: PointFData, end: PointFData): Path {

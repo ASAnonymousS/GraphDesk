@@ -101,8 +101,8 @@ object SvgExporter {
             else -> {
                 val rx = when {
                     s.shapeKey in setOf("terminator", "pill", "mm_central", "mm_branch") -> minOf(v.width, v.height) / 2f
-                    s.rounded -> 12f
-                    else -> 2f
+                    s.rounded -> minOf(v.width, v.height) * (s.cornerRadius.coerceIn(0f, 50f) / 100f)
+                    else -> 0f
                 }
                 sb.append("""    <rect x="${f(v.x)}" y="${f(v.y)}" width="${f(v.width)}" height="${f(v.height)}" rx="${f(rx)}" ry="${f(rx)}" fill="$fill" stroke="$stroke" stroke-width="${f(s.strokeWidth)}"$dash />""").append('\n')
             }
@@ -124,8 +124,12 @@ object SvgExporter {
             var ty = if (s.isContainer) v.y + 19f else cy - (lines.size - 1) * lh / 2f + s.fontSize * 0.35f
             val weight = if (s.bold) "700" else "400"
             val fStyle = if (s.italic) "italic" else "normal"
+            val deco = buildList {
+                if (s.underline) add("underline")
+                if (s.strikethrough) add("line-through")
+            }.joinToString(" ").ifEmpty { "none" }
             lines.forEach { line ->
-                sb.append("""    <text x="${f(tx)}" y="${f(ty)}" font-family="Inter, sans-serif" font-size="${f(s.fontSize)}" font-weight="$weight" font-style="$fStyle" fill="${s.fontColor}" text-anchor="$anchor">${esc(line)}</text>""").append('\n')
+                sb.append("""    <text x="${f(tx)}" y="${f(ty)}" font-family="${esc(s.fontFamily)}, sans-serif" font-size="${f(s.fontSize)}" font-weight="$weight" font-style="$fStyle" text-decoration="$deco" fill="${s.fontColor}" text-anchor="$anchor">${esc(line)}</text>""").append('\n')
                 ty += lh
             }
         }

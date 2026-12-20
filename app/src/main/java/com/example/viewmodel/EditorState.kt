@@ -3,7 +3,6 @@ package com.example.viewmodel
 import com.example.core.model.CustomLibraryItem
 import com.example.core.model.EditorTool
 import com.example.core.model.MxDocument
-import com.example.core.model.PointFData
 import com.example.data.DiagramRecord
 import com.example.data.DriveDiagramFile
 
@@ -66,6 +65,8 @@ data class EditorUiState(
     val renamingPageId: String? = null,
     val renameDocumentDialogOpen: Boolean = false,
     val smartGuides: List<SmartGuideLine> = emptyList(),
+    val isFullscreen: Boolean = false,
+    val showLeftSidebar: Boolean = true,
     val statusBanner: String? = null,
     val isBusy: Boolean = false,
 )

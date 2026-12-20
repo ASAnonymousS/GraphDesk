@@ -6,8 +6,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -39,6 +43,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.MoreVert
@@ -46,10 +52,11 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.PanTool
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,7 +71,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,16 +80,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.AppSettings
-import com.example.core.model.CustomLibraryItem
 import com.example.core.model.EditorTool
 import com.example.core.model.GridPattern
 import com.example.core.model.PointFData
-import com.example.core.shapes.ShapeDef
+import com.example.core.model.StylusTool
 import com.example.ui.theme.DirtyAmber
 import com.example.ui.theme.SyncedGreen
 import com.example.viewmodel.EditorSheet
@@ -91,7 +99,7 @@ import com.example.viewmodel.EditorUiState
 import com.example.viewmodel.GraphDeskViewModel
 import com.example.viewmodel.ParsedCustomLibrary
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(
     state: EditorUiState,
@@ -108,16 +116,20 @@ fun EditorScreen(
     onRequestImportLibrary: () -> Unit,
 ) {
     BackHandler {
-        if (state.openSheet != EditorSheet.NONE) {
-            vm.setOpenSheet(EditorSheet.NONE)
-        } else {
-            onBack()
+        when {
+            state.openSheet != EditorSheet.NONE -> vm.setOpenSheet(EditorSheet.NONE)
+            state.isFullscreen -> vm.toggleFullscreen()
+            else -> onBack()
         }
     }
 
+    val density = LocalDensity.current
     var menuExpanded by remember { mutableStateOf(false) }
     var canvasWidthPx by remember { mutableFloatStateOf(900f) }
     var canvasHeightPx by remember { mutableFloatStateOf(1200f) }
+    var leftSidebarWidthDp by remember { mutableFloatStateOf(256f) }
+    var rightSidebarWidthDp by remember { mutableFloatStateOf(280f) }
+    var pageMenuForId by remember { mutableStateOf<String?>(null) }
 
     val page = state.document.activePage
     val selectedCells = remember(page.cells, state.selectedCellIds) {
@@ -132,183 +144,219 @@ fun EditorScreen(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("editor_back_button")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to workspace")
-                    }
+    val overflowMenu: @Composable () -> Unit = {
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Save") },
+                leadingIcon = { Icon(Icons.Outlined.Save, null) },
+                onClick = {
+                    menuExpanded = false
+                    vm.saveToLinkedUri { vm.setOpenSheet(EditorSheet.SAVE_AS) }
                 },
-                title = {
-                    Column(
-                        modifier = Modifier
-                            .clickable { vm.openRenameDocument(true) }
-                            .padding(end = 4.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = state.document.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (state.isDirty) DirtyAmber else SyncedGreen),
-                            )
-                        }
-                        Text(
-                            text = "${(state.viewport.zoom * 100).toInt()}% • ${page.name}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { vm.undo() },
-                        enabled = state.canUndo,
-                        modifier = Modifier.testTag("editor_undo_button"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
-                    }
-                    IconButton(
-                        onClick = { vm.redo() },
-                        enabled = state.canRedo,
-                        modifier = Modifier.testTag("editor_redo_button"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
-                    }
-                    IconButton(
-                        onClick = { vm.setOpenSheet(EditorSheet.LAYERS) },
-                        modifier = Modifier.testTag("editor_layers_button"),
-                    ) {
-                        Icon(Icons.Outlined.Layers, contentDescription = "Manage layers")
-                    }
-                    Box {
-                        IconButton(onClick = { menuExpanded = true }, modifier = Modifier.testTag("editor_menu_button")) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "More options")
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Save") },
-                                leadingIcon = { Icon(Icons.Outlined.Save, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    vm.saveToLinkedUri { vm.setOpenSheet(EditorSheet.SAVE_AS) }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Save As (.drawio)…") },
-                                leadingIcon = { Icon(Icons.Outlined.SaveAs, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    vm.setOpenSheet(EditorSheet.SAVE_AS)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Export PNG / SVG / PDF") },
-                                leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    vm.setOpenSheet(EditorSheet.EXPORT)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (settings.driveConnected) "Sync to Google Drive" else "Connect Google Drive") },
-                                leadingIcon = { Icon(Icons.Outlined.CloudUpload, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    vm.syncCurrentToDrive()
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Fit to Screen") },
-                                leadingIcon = { Icon(Icons.Outlined.FitScreen, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    vm.fitToScreen(canvasWidthPx, canvasHeightPx)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Cycle Grid (${settings.gridPattern.displayName})") },
-                                leadingIcon = { Icon(Icons.Outlined.GridOn, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    val next = when (settings.gridPattern) {
-                                        GridPattern.DOTS -> GridPattern.LINES
-                                        GridPattern.LINES -> GridPattern.NONE
-                                        GridPattern.NONE -> GridPattern.DOTS
-                                    }
-                                    vm.setGridPattern(next)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("View .drawio XML") },
-                                leadingIcon = { Icon(Icons.Outlined.Code, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    vm.setOpenSheet(EditorSheet.XML_SOURCE)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Settings") },
-                                leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenSettings()
-                                },
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                ),
             )
+            DropdownMenuItem(
+                text = { Text("Save As (.drawio)…") },
+                leadingIcon = { Icon(Icons.Outlined.SaveAs, null) },
+                onClick = {
+                    menuExpanded = false
+                    vm.setOpenSheet(EditorSheet.SAVE_AS)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Export PNG / SVG / PDF") },
+                leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                onClick = {
+                    menuExpanded = false
+                    vm.setOpenSheet(EditorSheet.EXPORT)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(if (settings.driveConnected) "Sync to Google Drive" else "Link Google Account") },
+                leadingIcon = { Icon(Icons.Outlined.CloudUpload, null) },
+                onClick = {
+                    menuExpanded = false
+                    vm.syncCurrentToDrive()
+                },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (settings.stylusModeEnabled) "Disable S-Pen Mode" else "Enable S-Pen Mode") },
+                leadingIcon = { Icon(Icons.Rounded.Draw, null) },
+                onClick = {
+                    menuExpanded = false
+                    vm.setStylusModeEnabled(!settings.stylusModeEnabled)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Fit to Screen") },
+                leadingIcon = { Icon(Icons.Outlined.FitScreen, null) },
+                onClick = {
+                    menuExpanded = false
+                    vm.fitToScreen(canvasWidthPx, canvasHeightPx)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Cycle Grid (${settings.gridPattern.displayName})") },
+                leadingIcon = { Icon(Icons.Outlined.GridOn, null) },
+                onClick = {
+                    menuExpanded = false
+                    val next = when (settings.gridPattern) {
+                        GridPattern.DOTS -> GridPattern.LINES
+                        GridPattern.LINES -> GridPattern.NONE
+                        GridPattern.NONE -> GridPattern.DOTS
+                    }
+                    vm.setGridPattern(next)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("View .drawio XML") },
+                leadingIcon = { Icon(Icons.Outlined.Code, null) },
+                onClick = {
+                    menuExpanded = false
+                    vm.setOpenSheet(EditorSheet.XML_SOURCE)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Settings") },
+                leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                onClick = {
+                    menuExpanded = false
+                    onOpenSettings()
+                },
+            )
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = if (state.isFullscreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+        topBar = {
+            if (!state.isFullscreen) {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("editor_back_button")) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to workspace")
+                        }
+                    },
+                    title = {
+                        Column(
+                            modifier = Modifier
+                                .clickable { vm.openRenameDocument(true) }
+                                .padding(end = 4.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = state.document.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (state.isDirty) DirtyAmber else SyncedGreen),
+                                )
+                            }
+                            Text(
+                                text = "${(state.viewport.zoom * 100).toInt()}% • ${page.name}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { vm.toggleLeftSidebar() },
+                            modifier = Modifier.testTag("editor_toggle_shapes_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ViewSidebar,
+                                contentDescription = if (state.showLeftSidebar) "Hide shape library" else "Show shape library",
+                                tint = if (state.showLeftSidebar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { vm.undo() },
+                            enabled = state.canUndo,
+                            modifier = Modifier.testTag("editor_undo_button"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+                        }
+                        IconButton(
+                            onClick = { vm.redo() },
+                            enabled = state.canRedo,
+                            modifier = Modifier.testTag("editor_redo_button"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
+                        }
+                        IconButton(
+                            onClick = { vm.setOpenSheet(EditorSheet.LAYERS) },
+                            modifier = Modifier.testTag("editor_layers_button"),
+                        ) {
+                            Icon(Icons.Outlined.Layers, contentDescription = "Manage layers")
+                        }
+                        IconButton(
+                            onClick = { vm.toggleFullscreen() },
+                            modifier = Modifier.testTag("editor_fullscreen_button"),
+                        ) {
+                            Icon(Icons.Outlined.Fullscreen, contentDescription = "Enter full screen")
+                        }
+                        Box {
+                            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.testTag("editor_menu_button")) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = "More options")
+                            }
+                            overflowMenu()
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    ),
+                )
+            }
         },
     ) { innerPadding ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding()),
+                .padding(top = if (state.isFullscreen) 0.dp else innerPadding.calculateTopPadding()),
         ) {
             val isExpanded = maxWidth >= 840.dp
 
             Row(modifier = Modifier.fillMaxSize()) {
-                // Docked Shape Library rail on tablets/foldables
-                if (isExpanded) {
+                // Docked & Horizontally Resizable Shape Library rail on tablets/foldables
+                if (isExpanded && state.showLeftSidebar) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         modifier = Modifier
-                            .width(292.dp)
+                            .width(leftSidebarWidthDp.dp)
                             .fillMaxHeight(),
                     ) {
                         ShapeLibraryPanelContent(
                             pinnedLibraryIds = settings.pinnedLibraryIds,
                             customLibraries = customLibraries,
+                            whiteBackground = settings.shapeLibraryWhiteBg,
                             onInsertShape = { def -> vm.insertShape(def, viewportCenterWorld()) },
                             onInsertCustomItem = { item -> vm.insertCustomLibraryItem(item, viewportCenterWorld()) },
                             onOpenMoreShapes = { vm.setOpenSheet(EditorSheet.MORE_SHAPES) },
                             onImportCustomLibrary = onRequestImportLibrary,
-                            modifier = Modifier.fillMaxSize().padding(top = 12.dp),
+                            modifier = Modifier.fillMaxSize().padding(top = if (state.isFullscreen) 48.dp else 8.dp),
                         )
                     }
-                    VerticalDivider()
+                    // Horizontal drag-resize handle for left Shape Library
+                    VerticalResizeHandle { deltaPx ->
+                        val deltaDp = with(density) { deltaPx.toDp().value }
+                        leftSidebarWidthDp = (leftSidebarWidthDp + deltaDp).coerceIn(180f, 440f)
+                    }
                 }
 
-                // Main Canvas Area
+                // Main Canvas Area (strictly clipped so shapes/edges never bleed over sidebars)
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight(),
+                        .fillMaxHeight()
+                        .clipToBounds(),
                 ) {
                     DiagramCanvasView(
                         page = page,
@@ -330,6 +378,7 @@ fun EditorScreen(
                         onCreateConnector = { sId, tId, sp, tp, exitA, entryA ->
                             vm.addConnector(sId, tId, sp, tp, exitA, entryA)
                         },
+                        onReattachEdge = vm::reattachEdgeEndpoint,
                         modifier = Modifier
                             .fillMaxSize()
                             .onSizeChanged {
@@ -338,111 +387,182 @@ fun EditorScreen(
                             },
                     )
 
-                    // Contextual selection bar at top of canvas
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = selectedCells.isNotEmpty(),
-                        enter = slideInVertically { -it } + fadeIn(),
-                        exit = slideOutVertically { -it } + fadeOut(),
+                    // Top Floating Controls Area: Full-Screen translucent controls + Tools (NO Text button) + S-Pen selector
+                    Column(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 10.dp),
+                            .fillMaxWidth()
+                            .then(if (state.isFullscreen) Modifier.statusBarsPadding() else Modifier)
+                            .padding(top = 8.dp, start = 10.dp, end = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            tonalElevation = 4.dp,
-                            shadowElevation = 4.dp,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
+                        if (state.isFullscreen) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(
-                                    onClick = { selectedCells.firstOrNull()?.let { vm.openLabelEditor(it.id) } },
-                                    modifier = Modifier.testTag("ctx_edit_label"),
-                                ) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit text")
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TranslucentCircleButton(
+                                        icon = Icons.Outlined.FullscreenExit,
+                                        contentDescription = "Exit full screen",
+                                        onClick = { vm.toggleFullscreen() },
+                                        testTag = "fs_exit_button",
+                                    )
+                                    TranslucentCircleButton(
+                                        icon = Icons.Outlined.ViewSidebar,
+                                        contentDescription = "Toggle shapes sidebar",
+                                        active = state.showLeftSidebar,
+                                        onClick = {
+                                            if (isExpanded) vm.toggleLeftSidebar()
+                                            else vm.setOpenSheet(EditorSheet.SHAPES)
+                                        },
+                                    )
                                 }
-                                IconButton(
-                                    onClick = { vm.setOpenSheet(EditorSheet.STYLE) },
-                                    modifier = Modifier.testTag("ctx_style_inspector"),
-                                ) {
-                                    Icon(Icons.Outlined.Palette, contentDescription = "Open style inspector")
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TranslucentCircleButton(
+                                        icon = Icons.AutoMirrored.Rounded.Undo,
+                                        contentDescription = "Undo",
+                                        enabled = state.canUndo,
+                                        onClick = { vm.undo() },
+                                    )
+                                    TranslucentCircleButton(
+                                        icon = Icons.AutoMirrored.Rounded.Redo,
+                                        contentDescription = "Redo",
+                                        enabled = state.canRedo,
+                                        onClick = { vm.redo() },
+                                    )
+                                    TranslucentCircleButton(
+                                        icon = Icons.Outlined.Layers,
+                                        contentDescription = "Layers",
+                                        onClick = { vm.setOpenSheet(EditorSheet.LAYERS) },
+                                    )
+                                    Box {
+                                        TranslucentCircleButton(
+                                            icon = Icons.Outlined.MoreVert,
+                                            contentDescription = "More options",
+                                            onClick = { menuExpanded = true },
+                                        )
+                                        overflowMenu()
+                                    }
                                 }
-                                IconButton(
-                                    onClick = { vm.duplicateSelected() },
-                                    modifier = Modifier.testTag("ctx_duplicate"),
+                            }
+                        }
+
+                        // Primary Tools Capsule moved to upper half (Select, Pan, Connect — NO Text button; triple-tap canvas to add text)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(28.dp),
+                                tonalElevation = 4.dp,
+                                shadowElevation = 4.dp,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate selected")
+                                    if (settings.stylusModeEnabled) {
+                                        // In S-Pen mode finger always pans; stylus chooses Select / Pan / Connect
+                                        ToolButton(Icons.Rounded.NearMe, "Pen Select", settings.stylusTool == StylusTool.SELECT) {
+                                            vm.setStylusTool(StylusTool.SELECT)
+                                        }
+                                        ToolButton(Icons.Rounded.PanTool, "Pen Pan", settings.stylusTool == StylusTool.PAN) {
+                                            vm.setStylusTool(StylusTool.PAN)
+                                        }
+                                        ToolButton(Icons.Rounded.Timeline, "Pen Connect", settings.stylusTool == StylusTool.CONNECT) {
+                                            vm.setStylusTool(StylusTool.CONNECT)
+                                        }
+                                    } else {
+                                        ToolButton(Icons.Rounded.NearMe, "Select", state.activeTool == EditorTool.SELECT) {
+                                            vm.setTool(EditorTool.SELECT)
+                                        }
+                                        ToolButton(Icons.Rounded.PanTool, "Pan", state.activeTool == EditorTool.PAN) {
+                                            vm.setTool(EditorTool.PAN)
+                                        }
+                                        ToolButton(Icons.Rounded.Timeline, "Connect", state.activeTool == EditorTool.CONNECT) {
+                                            vm.setTool(EditorTool.CONNECT)
+                                        }
+                                    }
                                 }
-                                IconButton(
-                                    onClick = { vm.deleteSelected() },
-                                    modifier = Modifier.testTag("ctx_delete"),
+                            }
+
+                            // Contextual Selection Actions capsule right next to tools in upper half
+                            AnimatedVisibility(
+                                visible = selectedCells.isNotEmpty(),
+                                enter = slideInVertically { -it } + fadeIn(),
+                                exit = slideOutVertically { -it } + fadeOut(),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    tonalElevation = 4.dp,
+                                    shadowElevation = 4.dp,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                                 ) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        IconButton(
+                                            onClick = { selectedCells.firstOrNull()?.let { vm.openLabelEditor(it.id) } },
+                                            modifier = Modifier.testTag("ctx_edit_label"),
+                                        ) {
+                                            Icon(Icons.Outlined.Edit, contentDescription = "Edit text")
+                                        }
+                                        if (!isExpanded) {
+                                            IconButton(
+                                                onClick = { vm.setOpenSheet(EditorSheet.STYLE) },
+                                                modifier = Modifier.testTag("ctx_style_inspector"),
+                                            ) {
+                                                Icon(Icons.Outlined.Palette, contentDescription = "Open style inspector")
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { vm.duplicateSelected() },
+                                            modifier = Modifier.testTag("ctx_duplicate"),
+                                        ) {
+                                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate selected")
+                                        }
+                                        IconButton(
+                                            onClick = { vm.deleteSelected() },
+                                            modifier = Modifier.testTag("ctx_delete"),
+                                        ) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Bottom floating tool capsule + multi-page tabs strip
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .navigationBarsPadding(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Row(
+                    // Compact phone/portrait Add Shape FAB
+                    if (!isExpanded && !state.isFullscreen) {
+                        FloatingActionButton(
+                            onClick = { vm.setOpenSheet(EditorSheet.SHAPES) },
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
+                                .align(Alignment.BottomEnd)
+                                .navigationBarsPadding()
+                                .padding(end = 16.dp, bottom = 64.dp)
+                                .testTag("open_shapes_fab"),
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(28.dp),
-                                tonalElevation = 5.dp,
-                                shadowElevation = 6.dp,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    ToolButton(Icons.Rounded.NearMe, "Select", state.activeTool == EditorTool.SELECT) {
-                                        vm.setTool(EditorTool.SELECT)
-                                    }
-                                    ToolButton(Icons.Rounded.PanTool, "Pan", state.activeTool == EditorTool.PAN) {
-                                        vm.setTool(EditorTool.PAN)
-                                    }
-                                    ToolButton(Icons.Rounded.Timeline, "Connect", state.activeTool == EditorTool.CONNECT) {
-                                        vm.setTool(EditorTool.CONNECT)
-                                    }
-                                    ToolButton(Icons.Rounded.TextFields, "Text", state.activeTool == EditorTool.TEXT) {
-                                        vm.setTool(EditorTool.TEXT)
-                                    }
-                                }
-                            }
-
-                            if (!isExpanded) {
-                                Spacer(Modifier.width(12.dp))
-                                FloatingActionButton(
-                                    onClick = { vm.setOpenSheet(EditorSheet.SHAPES) },
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.testTag("open_shapes_fab"),
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Add shape from library")
-                                }
-                            }
+                            Icon(Icons.Rounded.Add, contentDescription = "Add shape from library")
                         }
+                    }
 
-                        // Multi-Page Tab Bar
+                    // Bottom Multi-Page Tab Bar with Long-Press Menu (Rename, Duplicate, Delete)
+                    if (!state.isFullscreen) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .navigationBarsPadding(),
                         ) {
                             LazyRow(
                                 modifier = Modifier
@@ -453,21 +573,58 @@ fun EditorScreen(
                             ) {
                                 items(state.document.pages, key = { it.id }) { pg ->
                                     val active = pg.id == state.document.activePageId
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier
-                                            .clickable {
-                                                if (active) vm.openRenamePage(pg.id) else vm.switchPage(pg.id)
-                                            }
-                                            .testTag("page_tab_${pg.id}"),
-                                    ) {
-                                        Text(
-                                            text = pg.name,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        )
+                                    Box {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        if (active) vm.openRenamePage(pg.id) else vm.switchPage(pg.id)
+                                                    },
+                                                    onLongClick = { pageMenuForId = pg.id },
+                                                )
+                                                .testTag("page_tab_${pg.id}"),
+                                        ) {
+                                            Text(
+                                                text = pg.name,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = pageMenuForId == pg.id,
+                                            onDismissRequest = { pageMenuForId = null },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Rename") },
+                                                leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                                onClick = {
+                                                    pageMenuForId = null
+                                                    vm.openRenamePage(pg.id)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Duplicate") },
+                                                leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
+                                                onClick = {
+                                                    pageMenuForId = null
+                                                    vm.switchPage(pg.id)
+                                                    vm.duplicateActivePage()
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Delete") },
+                                                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
+                                                enabled = state.document.pages.size > 1,
+                                                onClick = {
+                                                    pageMenuForId = null
+                                                    vm.deletePage(pg.id)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                                 item {
@@ -480,13 +637,16 @@ fun EditorScreen(
                     }
                 }
 
-                // Docked Style Inspector on tablets when an item is selected
+                // Docked & Horizontally Resizable Inspector on tablets when an item is selected
                 if (isExpanded && selectedCells.isNotEmpty()) {
-                    VerticalDivider()
+                    VerticalResizeHandle { deltaPx ->
+                        val deltaDp = with(density) { deltaPx.toDp().value }
+                        rightSidebarWidthDp = (rightSidebarWidthDp - deltaDp).coerceIn(220f, 440f)
+                    }
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         modifier = Modifier
-                            .width(288.dp)
+                            .width(rightSidebarWidthDp.dp)
                             .fillMaxHeight(),
                     ) {
                         StyleInspectorContent(
@@ -494,12 +654,12 @@ fun EditorScreen(
                             onUpdateVertexStyle = vm::updateSelectedVertexStyle,
                             onUpdateEdgeStyle = vm::updateSelectedEdgeStyle,
                             onUpdateLabel = vm::updateCellLabel,
-                            onNudge = vm::nudgeSelected,
+                            onSetGeometry = vm::setSelectedVertexGeometry,
                             onBringFront = vm::bringSelectedToFront,
                             onSendBack = vm::sendSelectedToBack,
                             onDuplicate = vm::duplicateSelected,
                             onDelete = vm::deleteSelected,
-                            modifier = Modifier.fillMaxSize().padding(14.dp),
+                            modifier = Modifier.fillMaxSize().padding(12.dp),
                         )
                     }
                 }
@@ -512,6 +672,7 @@ fun EditorScreen(
         EditorSheet.SHAPES -> ShapeLibrarySheet(
             pinnedLibraryIds = settings.pinnedLibraryIds,
             customLibraries = customLibraries,
+            whiteBackground = settings.shapeLibraryWhiteBg,
             onInsertShape = { def ->
                 vm.insertShape(def, viewportCenterWorld())
                 vm.setOpenSheet(EditorSheet.NONE)
@@ -537,7 +698,7 @@ fun EditorScreen(
             onUpdateVertexStyle = vm::updateSelectedVertexStyle,
             onUpdateEdgeStyle = vm::updateSelectedEdgeStyle,
             onUpdateLabel = vm::updateCellLabel,
-            onNudge = vm::nudgeSelected,
+            onSetGeometry = vm::setSelectedVertexGeometry,
             onBringFront = vm::bringSelectedToFront,
             onSendBack = vm::sendSelectedToBack,
             onDuplicate = vm::duplicateSelected,
@@ -622,6 +783,62 @@ fun EditorScreen(
 }
 
 @Composable
+private fun VerticalResizeHandle(onDragDeltaPx: (Float) -> Unit) {
+    Box(
+        modifier = Modifier
+            .width(12.dp)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, dragAmount ->
+                    change.consume()
+                    onDragDeltaPx(dragAmount)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(36.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+    }
+}
+
+@Composable
+private fun TranslucentCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    testTag: String? = null,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)
+        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
+        contentColor = when {
+            !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+            active -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
 private fun ToolButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
@@ -630,16 +847,16 @@ private fun ToolButton(
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.0f),
         contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
-            .testTag("tool_${label.lowercase()}"),
+            .testTag("tool_${label.lowercase().replace(' ', '_')}"),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(21.dp))
+            Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
         }
     }
 }

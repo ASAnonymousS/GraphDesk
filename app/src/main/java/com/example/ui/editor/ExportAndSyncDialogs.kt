@@ -280,28 +280,34 @@ fun XmlSourceDialog(
 @Composable
 fun ConnectDriveDialog(
     driveState: DriveUiState,
-    onConnect: (String) -> Unit,
+    linkedEmail: String = "",
+    onLaunchAccountPicker: () -> Unit,
+    onDisconnect: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    var tokenInput by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Optional Google Drive Sync") },
+        title = { Text("Google Account (Optional)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "GraphDesk works 100% offline. Connect Google Drive only if you want to open and save .drawio files directly alongside web app.diagrams.net using the least-privilege drive.file OAuth scope.",
+                    text = "GraphDesk works 100% offline. Choose a Google account installed on your device if you want to link your account for cloud sync workflows.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = tokenInput,
-                    onValueChange = { tokenInput = it },
-                    label = { Text("OAuth 2.0 Access Token (drive.file)") },
-                    placeholder = { Text("ya29.…") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("drive_token_input"),
-                )
+                if (linkedEmail.isNotBlank()) {
+                    Text(
+                        text = "Currently linked: $linkedEmail",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    OutlinedButton(
+                        onClick = onDisconnect,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Text("Disconnect Account")
+                    }
+                }
                 driveState.error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -309,15 +315,11 @@ fun ConnectDriveDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConnect(tokenInput) },
+                onClick = onLaunchAccountPicker,
                 enabled = !driveState.isLoading,
                 modifier = Modifier.testTag("drive_connect_confirm_button"),
             ) {
-                if (driveState.isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Text("Connect")
-                }
+                Text(if (linkedEmail.isNotBlank()) "Switch Account" else "Choose Google Account")
             }
         },
         dismissButton = {

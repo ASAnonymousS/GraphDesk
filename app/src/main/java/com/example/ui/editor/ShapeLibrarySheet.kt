@@ -1,5 +1,10 @@
 package com.example.ui.editor
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,22 +20,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,9 +53,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -68,6 +75,7 @@ import com.example.viewmodel.ParsedCustomLibrary
 fun ShapeLibrarySheet(
     pinnedLibraryIds: Set<String>,
     customLibraries: List<ParsedCustomLibrary>,
+    whiteBackground: Boolean,
     onInsertShape: (ShapeDef) -> Unit,
     onInsertCustomItem: (CustomLibraryItem) -> Unit,
     onOpenMoreShapes: () -> Unit,
@@ -82,6 +90,7 @@ fun ShapeLibrarySheet(
         ShapeLibraryPanelContent(
             pinnedLibraryIds = pinnedLibraryIds,
             customLibraries = customLibraries,
+            whiteBackground = whiteBackground,
             onInsertShape = onInsertShape,
             onInsertCustomItem = onInsertCustomItem,
             onOpenMoreShapes = onOpenMoreShapes,
@@ -97,6 +106,7 @@ fun ShapeLibrarySheet(
 fun ShapeLibraryPanelContent(
     pinnedLibraryIds: Set<String>,
     customLibraries: List<ParsedCustomLibrary>,
+    whiteBackground: Boolean = false,
     onInsertShape: (ShapeDef) -> Unit,
     onInsertCustomItem: (CustomLibraryItem) -> Unit,
     onOpenMoreShapes: () -> Unit,
@@ -104,195 +114,285 @@ fun ShapeLibraryPanelContent(
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
-    var activeLibId by remember { mutableStateOf("ALL_PINNED") }
+    // Foldable draw.io-style accordion: first pinned library starts expanded
+    var expandedIds by remember(pinnedLibraryIds) {
+        mutableStateOf(
+            setOfNotNull(
+                ShapeCatalog.libraries.firstOrNull { it.id in pinnedLibraryIds }?.id
+                    ?: ShapeCatalog.libraries.firstOrNull()?.id,
+            ),
+        )
+    }
+    var barsVisible by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+
+    val scrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -10f && barsVisible && query.isEmpty()) {
+                    barsVisible = false
+                } else if (available.y > 10f && !barsVisible) {
+                    barsVisible = true
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val pinnedLibraries = remember(pinnedLibraryIds) {
         ShapeCatalog.libraries.filter { it.id in pinnedLibraryIds }
     }
-    val customItems = remember(customLibraries, activeLibId) {
-        if (activeLibId.startsWith("custom_")) {
-            val id = activeLibId.removePrefix("custom_")
-            customLibraries.firstOrNull { it.id == id }?.items.orEmpty()
-        } else {
-            emptyList()
-        }
-    }
-    val displayedShapes = remember(query, activeLibId, pinnedLibraryIds) {
-        when {
-            query.isNotBlank() -> ShapeCatalog.search(query, onlyPinnedIds = null)
-            activeLibId == "ALL_PINNED" -> ShapeCatalog.search("", onlyPinnedIds = pinnedLibraryIds)
-            activeLibId.startsWith("custom_") -> emptyList()
-            else -> ShapeCatalog.libraries.firstOrNull { it.id == activeLibId }?.shapes.orEmpty()
-        }
+    val searchMatches = remember(query) {
+        if (query.isNotBlank()) ShapeCatalog.search(query, onlyPinnedIds = null) else emptyList()
     }
 
     Column(
-        modifier = modifier.padding(horizontal = 16.dp),
+        modifier = modifier
+            .padding(horizontal = 10.dp)
+            .nestedScroll(scrollConnection),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        // Collapsible Search Bar (browser-like hide on scroll down, show on scroll up)
+        AnimatedVisibility(
+            visible = barsVisible || query.isNotEmpty(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
         ) {
-            Text("Shape Library", style = MaterialTheme.typography.titleLarge)
-            Text(
-                text = "${ShapeCatalog.allShapes.size} built-in",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text(stringResource(R.string.search_shapes_hint)) },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear shape search")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("shape_search_input"),
-        )
-        Spacer(Modifier.height(10.dp))
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                FilterChip(
-                    selected = activeLibId == "ALL_PINNED" && query.isEmpty(),
-                    onClick = { activeLibId = "ALL_PINNED"; query = "" },
-                    label = { Text("Pinned") },
-                )
-            }
-            items(pinnedLibraries, key = { it.id }) { lib ->
-                FilterChip(
-                    selected = activeLibId == lib.id && query.isEmpty(),
-                    onClick = { activeLibId = lib.id; query = "" },
-                    label = { Text(lib.shortName) },
-                    modifier = Modifier.testTag("shape_tab_${lib.id}"),
-                )
-            }
-            items(customLibraries, key = { it.id }) { cLib ->
-                FilterChip(
-                    selected = activeLibId == "custom_${cLib.id}" && query.isEmpty(),
-                    onClick = { activeLibId = "custom_${cLib.id}"; query = "" },
-                    label = { Text(cLib.name) },
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 86.dp),
-            contentPadding = PaddingValues(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .heightIn(min = 220.dp, max = 350.dp),
-        ) {
-            if (activeLibId.startsWith("custom_") && query.isEmpty()) {
-                items(customItems) { item ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onInsertCustomItem(item) },
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(PaperCanvasBg),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(item.title.take(2).uppercase(), style = MaterialTheme.typography.titleSmall)
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.search_shapes_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear shape search", modifier = Modifier.size(18.dp))
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(item.title, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("shape_search_input"),
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+
+        // Vertically stacked foldable accordion categories (draw.io layout)
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            if (query.isNotBlank()) {
+                val rows = searchMatches.chunked(4)
+                if (rows.isEmpty()) {
+                    item {
+                        Text(
+                            "No shapes match “$query”",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else {
+                    items(rows) { rowShapes ->
+                        ShapeGridRow(rowShapes, whiteBackground, onInsertShape)
                     }
                 }
             } else {
-                items(displayedShapes, key = { it.key }) { def ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onInsertShape(def) }
-                            .testTag("shape_item_${def.key}"),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(PaperCanvasBg)
-                                    .padding(4.dp),
+                pinnedLibraries.forEach { lib ->
+                    val expanded = lib.id in expandedIds
+                    item(key = "hdr_${lib.id}") {
+                        AccordionHeader(
+                            title = lib.name,
+                            count = lib.shapes.size,
+                            expanded = expanded,
+                            onClick = {
+                                expandedIds = if (expanded) expandedIds - lib.id else expandedIds + lib.id
+                            },
+                            testTag = "shape_cat_${lib.id}",
+                        )
+                    }
+                    if (expanded) {
+                        val rows = lib.shapes.chunked(4)
+                        items(rows.size, key = { idx -> "${lib.id}_row_$idx" }) { idx ->
+                            ShapeGridRow(rows[idx], whiteBackground, onInsertShape)
+                        }
+                    }
+                }
+                customLibraries.forEach { cLib ->
+                    val keyId = "custom_${cLib.id}"
+                    val expanded = keyId in expandedIds
+                    item(key = "hdr_$keyId") {
+                        AccordionHeader(
+                            title = cLib.name,
+                            count = cLib.items.size,
+                            expanded = expanded,
+                            onClick = {
+                                expandedIds = if (expanded) expandedIds - keyId else expandedIds + keyId
+                            },
+                            testTag = "shape_cat_$keyId",
+                        )
+                    }
+                    if (expanded) {
+                        val rows = cLib.items.chunked(4)
+                        items(rows.size, key = { idx -> "${keyId}_row_$idx" }) { idx ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                ShapePreviewIcon(def, modifier = Modifier.fillMaxWidth().height(40.dp))
+                                rows[idx].forEach { item ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (whiteBackground) PaperCanvasBg else Color.Transparent)
+                                            .clickable { onInsertCustomItem(item) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = item.title.take(3).uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (whiteBackground) Color(0xFF0F172A) else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                                repeat(4 - rows[idx].size) { Spacer(Modifier.weight(1f)) }
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = def.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        // Collapsible Bottom Action Bar (+ More Shapes & Import .xml)
+        AnimatedVisibility(
+            visible = barsVisible || query.isNotEmpty(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpenMoreShapes,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("more_shapes_button"),
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Shapes", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onImportCustomLibrary,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("import_library_button"),
+                    ) {
+                        Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccordionHeader(
+    title: String,
+    count: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (expanded) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .heightIn(min = 42.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilledTonalButton(
-                onClick = onOpenMoreShapes,
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShapeGridRow(
+    shapes: List<ShapeDef>,
+    whiteBackground: Boolean,
+    onInsertShape: (ShapeDef) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        shapes.forEach { def ->
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .testTag("more_shapes_button"),
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (whiteBackground) PaperCanvasBg else Color.Transparent)
+                    .clickable { onInsertShape(def) }
+                    .padding(3.dp)
+                    .testTag("shape_item_${def.key}"),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.action_more_shapes), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = onImportCustomLibrary,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("import_library_button"),
-            ) {
-                Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Import .xml", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ShapePreviewIcon(
+                    shapeDef = def,
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                )
             }
         }
+        repeat(4 - shapes.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 

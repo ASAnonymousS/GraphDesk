@@ -25,6 +25,8 @@ data class ShapeDef(
     val align: TextAlignMode = TextAlignMode.CENTER,
     val keywords: String = "",
 ) {
+    fun defaultInsertText(): String = ""
+
     fun toCellStyle(): CellStyle = CellStyle(
         shapeKey = key,
         fillColor = defaultFill,
@@ -87,10 +89,10 @@ object ShapeCatalog {
     }
 
     private val generalShapes = listOf(
-        ShapeDef("rect", "Rectangle", "general", 130f, 64f, "Box", "#DAE8FC", "#6C8EBF", keywords = "square box"),
-        ShapeDef("rounded_rect", "Rounded Rect", "general", 136f, 64f, "Rounded", "#DAE8FC", "#6C8EBF", rounded = true, keywords = "box card pill"),
-        ShapeDef("text", "Text", "general", 120f, 36f, "Text", "none", "none", align = TextAlignMode.LEFT, keywords = "label caption"),
-        ShapeDef("heading", "Heading", "general", 180f, 40f, "Section Title", "none", "none", align = TextAlignMode.LEFT, keywords = "title header"),
+        ShapeDef("rect", "Rectangle", "general", 130f, 64f, "", "#DAE8FC", "#6C8EBF", keywords = "square box"),
+        ShapeDef("rounded_rect", "Rounded Rect", "general", 130f, 64f, "", "#DAE8FC", "#6C8EBF", rounded = true, keywords = "box card pill"),
+        ShapeDef("text", "Text", "general", 120f, 36f, "", "none", "none", align = TextAlignMode.LEFT, keywords = "label caption"),
+        ShapeDef("heading", "Heading", "general", 180f, 40f, "", "none", "none", align = TextAlignMode.LEFT, keywords = "title header"),
         ShapeDef("ellipse", "Ellipse", "general", 120f, 76f, "Oval", "#D5E8D4", "#82B366", keywords = "oval circle"),
         ShapeDef("circle", "Circle", "general", 80f, 80f, "", "#D5E8D4", "#82B366", keywords = "round dot"),
         ShapeDef("square", "Square", "general", 84f, 84f, "", "#DAE8FC", "#6C8EBF"),

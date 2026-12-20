@@ -6,7 +6,35 @@ enum class EditorTool {
     SELECT,
     PAN,
     CONNECT,
-    TEXT,
+}
+
+enum class StylusTool(val displayName: String) {
+    SELECT("Select"),
+    PAN("Pan"),
+    CONNECT("Connect"),
+}
+
+enum class FontChoice(val drawioName: String, val displayName: String) {
+    INTER("Inter", "Inter"),
+    JAKARTA("Plus Jakarta Sans", "Jakarta"),
+    SANS("Helvetica", "Sans"),
+    SERIF("Georgia", "Serif"),
+    MONO("JetBrains Mono", "Mono");
+
+    companion object {
+        fun fromDrawio(value: String?): FontChoice {
+            if (value.isNullOrBlank()) return INTER
+            return entries.firstOrNull {
+                it.drawioName.equals(value, ignoreCase = true) ||
+                    it.displayName.equals(value, ignoreCase = true)
+            } ?: when {
+                value.contains("mono", true) || value.contains("courier", true) -> MONO
+                value.contains("serif", true) || value.contains("times", true) || value.contains("georgia", true) -> SERIF
+                value.contains("jakarta", true) -> JAKARTA
+                else -> INTER
+            }
+        }
+    }
 }
 
 enum class ArrowType(val drawioValue: String, val displayName: String) {
@@ -69,6 +97,7 @@ enum class ThemeMode(val displayName: String) {
     SYSTEM("System"),
     LIGHT("Light"),
     DARK("Dark"),
+    AMOLED("AMOLED"),
 }
 
 enum class SyncState(val label: String) {
@@ -105,11 +134,15 @@ data class CellStyle(
     val dashStyle: DashStyle = DashStyle.SOLID,
     val opacity: Float = 1f,
     val rounded: Boolean = false,
+    val cornerRadius: Float = 12f,
     val shadow: Boolean = false,
     val fontColor: String = "#1E293B",
     val fontSize: Float = 13f,
+    val fontFamily: String = "Inter",
     val bold: Boolean = false,
     val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
     val align: TextAlignMode = TextAlignMode.CENTER,
     val isContainer: Boolean = false,
     val imageDataUrl: String? = null,
@@ -140,8 +173,8 @@ data class VertexCell(
     override val value: String = "",
     val x: Float = 100f,
     val y: Float = 100f,
-    val width: Float = 140f,
-    val height: Float = 72f,
+    val width: Float = 130f,
+    val height: Float = 64f,
     val rotation: Float = 0f,
     val style: CellStyle = CellStyle(),
     val userObjectTag: String? = null,
@@ -226,10 +259,14 @@ data class AppSettings(
     val smartGuides: Boolean = true,
     val defaultCompressed: Boolean = false,
     val defaultExportScale: Int = 2,
+    val shapeLibraryWhiteBg: Boolean = false,
+    val stylusModeEnabled: Boolean = false,
+    val stylusTool: StylusTool = StylusTool.SELECT,
     val pinnedLibraryIds: Set<String> = setOf(
         "general",
         "flowchart",
         "basic",
+        "arrows",
         "uml",
         "network",
         "cloud",

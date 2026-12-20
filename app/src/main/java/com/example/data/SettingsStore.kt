@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.model.AppSettings
 import com.example.core.model.CanvasBgStyle
 import com.example.core.model.GridPattern
+import com.example.core.model.StylusTool
 import com.example.core.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,9 @@ class SettingsStore(private val context: Context) {
         val SMART_GUIDES = booleanPreferencesKey("smart_guides")
         val DEFAULT_COMPRESSED = booleanPreferencesKey("default_compressed")
         val DEFAULT_EXPORT_SCALE = intPreferencesKey("default_export_scale")
+        val SHAPE_LIB_WHITE_BG = booleanPreferencesKey("shape_lib_white_bg")
+        val STYLUS_MODE_ENABLED = booleanPreferencesKey("stylus_mode_enabled")
+        val STYLUS_TOOL = stringPreferencesKey("stylus_tool")
         val PINNED_LIBS = stringSetPreferencesKey("pinned_libs")
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
         val DRIVE_EMAIL = stringPreferencesKey("drive_email")
@@ -53,6 +57,9 @@ class SettingsStore(private val context: Context) {
             smartGuides = prefs[Keys.SMART_GUIDES] ?: true,
             defaultCompressed = prefs[Keys.DEFAULT_COMPRESSED] ?: false,
             defaultExportScale = prefs[Keys.DEFAULT_EXPORT_SCALE] ?: 2,
+            shapeLibraryWhiteBg = prefs[Keys.SHAPE_LIB_WHITE_BG] ?: false,
+            stylusModeEnabled = prefs[Keys.STYLUS_MODE_ENABLED] ?: false,
+            stylusTool = runCatching { StylusTool.valueOf(prefs[Keys.STYLUS_TOOL] ?: "SELECT") }.getOrDefault(StylusTool.SELECT),
             pinnedLibraryIds = prefs[Keys.PINNED_LIBS] ?: defaultPinned,
             driveConnected = prefs[Keys.DRIVE_CONNECTED] ?: false,
             driveAccountEmail = prefs[Keys.DRIVE_EMAIL] ?: "",
@@ -66,11 +73,14 @@ class SettingsStore(private val context: Context) {
     suspend fun updateDynamicColor(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     suspend fun updateCanvasBg(style: CanvasBgStyle) = context.graphDeskDataStore.edit { it[Keys.CANVAS_BG] = style.name }
     suspend fun updateGridPattern(pattern: GridPattern) = context.graphDeskDataStore.edit { it[Keys.GRID_PATTERN] = pattern.name }
-    suspend fun updateGridSize(size: Float) = context.graphDeskDataStore.edit { it[Keys.GRID_SIZE] = size.coerceIn(10f, 50f) }
+    suspend fun updateGridSize(size: Float) = context.graphDeskDataStore.edit { it[Keys.GRID_SIZE] = size.coerceIn(4f, 100f) }
     suspend fun updateSnap(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.SNAP_TO_GRID] = enabled }
     suspend fun updateSmartGuides(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.SMART_GUIDES] = enabled }
     suspend fun updateDefaultCompressed(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.DEFAULT_COMPRESSED] = enabled }
     suspend fun updateExportScale(scale: Int) = context.graphDeskDataStore.edit { it[Keys.DEFAULT_EXPORT_SCALE] = scale.coerceIn(1, 3) }
+    suspend fun updateShapeLibraryWhiteBg(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.SHAPE_LIB_WHITE_BG] = enabled }
+    suspend fun updateStylusMode(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.STYLUS_MODE_ENABLED] = enabled }
+    suspend fun updateStylusTool(tool: StylusTool) = context.graphDeskDataStore.edit { it[Keys.STYLUS_TOOL] = tool.name }
 
     suspend fun togglePinnedLibrary(libraryId: String) = context.graphDeskDataStore.edit { prefs ->
         val current = (prefs[Keys.PINNED_LIBS] ?: defaultPinned).toMutableSet()
@@ -82,10 +92,10 @@ class SettingsStore(private val context: Context) {
         prefs[Keys.PINNED_LIBS] = current
     }
 
-    suspend fun setDriveSession(email: String, accessToken: String) = context.graphDeskDataStore.edit { prefs ->
-        prefs[Keys.DRIVE_CONNECTED] = accessToken.isNotBlank()
+    suspend fun setDriveAccount(email: String, accessToken: String = "") = context.graphDeskDataStore.edit { prefs ->
+        prefs[Keys.DRIVE_CONNECTED] = email.isNotBlank()
         prefs[Keys.DRIVE_EMAIL] = email
-        prefs[Keys.DRIVE_TOKEN] = accessToken
+        if (accessToken.isNotBlank()) prefs[Keys.DRIVE_TOKEN] = accessToken
         prefs[Keys.DRIVE_LAST_SYNC] = System.currentTimeMillis()
     }
 
