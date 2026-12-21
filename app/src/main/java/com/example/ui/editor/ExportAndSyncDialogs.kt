@@ -1,9 +1,11 @@
 package com.example.ui.editor
 
+import android.accounts.AccountManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Image
@@ -38,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -281,23 +285,41 @@ fun XmlSourceDialog(
 fun ConnectDriveDialog(
     driveState: DriveUiState,
     linkedEmail: String = "",
+    onSelectAccount: (String) -> Unit = {},
     onLaunchAccountPicker: () -> Unit,
     onDisconnect: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val deviceAccounts = remember(context) {
+        try {
+            AccountManager.get(context)
+                .getAccountsByType("com.google")
+                .map { it.name }
+                .distinct()
+        } catch (_: SecurityException) {
+            emptyList()
+        }
+    }
+    var manualEmail by remember { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Google Account (Optional)") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Choose Google Account") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 Text(
-                    text = "GraphDesk works 100% offline. Choose a Google account installed on your device if you want to link your account for cloud sync workflows.",
+                    text = "GraphDesk works 100% offline. Select a Google account below to link it for optional cloud workflows.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (linkedEmail.isNotBlank()) {
                     Text(
-                        text = "Currently linked: $linkedEmail",
+                        text = "Linked: $linkedEmail",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -308,20 +330,67 @@ fun ConnectDriveDialog(
                         Text("Disconnect Account")
                     }
                 }
+                if (deviceAccounts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        deviceAccounts.forEach { email ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (email == linkedEmail) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectAccount(email) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AccountCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = email,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = manualEmail,
+                        onValueChange = { manualEmail = it },
+                        label = { Text("Google email address") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("drive_manual_email_input"),
+                    )
+                    if (manualEmail.isNotBlank() && manualEmail.contains("@")) {
+                        Button(
+                            onClick = { onSelectAccount(manualEmail.trim()) },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) {
+                            Text("Link Account")
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onLaunchAccountPicker,
+                    enabled = !driveState.isLoading,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drive_connect_confirm_button"),
+                ) {
+                    Text("Open System Account Picker")
+                }
                 driveState.error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
         },
-        confirmButton = {
-            Button(
-                onClick = onLaunchAccountPicker,
-                enabled = !driveState.isLoading,
-                modifier = Modifier.testTag("drive_connect_confirm_button"),
-            ) {
-                Text(if (linkedEmail.isNotBlank()) "Switch Account" else "Choose Google Account")
-            }
-        },
+        confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Stay Offline") }
         },

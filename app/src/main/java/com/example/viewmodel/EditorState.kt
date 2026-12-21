@@ -50,6 +50,12 @@ data class PendingConflict(
     val driveModifiedTime: String,
 )
 
+data class TableCellRef(
+    val cellId: String,
+    val row: Int,
+    val col: Int,
+)
+
 data class EditorUiState(
     val record: DiagramRecord? = null,
     val document: MxDocument = MxDocument(),
@@ -62,10 +68,11 @@ data class EditorUiState(
     val isDirty: Boolean = false,
     val openSheet: EditorSheet = EditorSheet.NONE,
     val editingLabelCellId: String? = null,
+    val editingTableCell: TableCellRef? = null,
     val renamingPageId: String? = null,
     val renameDocumentDialogOpen: Boolean = false,
     val smartGuides: List<SmartGuideLine> = emptyList(),
-    val isFullscreen: Boolean = false,
+    val isFullscreen: Boolean = true,
     val showLeftSidebar: Boolean = true,
     val statusBanner: String? = null,
     val isBusy: Boolean = false,

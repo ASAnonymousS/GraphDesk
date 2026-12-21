@@ -31,11 +31,19 @@ object MxStyleParser {
             "fontFamily", "align", "swimlane", "container", "image", "ellipse", "rhombus",
             "triangle", "text", "hexagon", "cloud", "actor", "note", "callout", "document",
             "cylinder", "mxgraph.flowchart.decision", "mxgraph.flowchart.terminator",
+            "gdP1", "gdP2", "gdApex",
         )
 
         val shapeKey = detectShapeKey(map)
-        val fillColor = normalizeColor(map["fillColor"], default = if (shapeKey == "text") "none" else "#DAE8FC")
-        val strokeColor = normalizeColor(map["strokeColor"], default = if (shapeKey == "text") "none" else "#6C8EBF")
+        val fillColor = normalizeColor(map["fillColor"], default = if (shapeKey in setOf("text", "heading", "label_plain")) "none" else "#DAE8FC")
+        val strokeColor = normalizeColor(
+            map["strokeColor"],
+            default = when (shapeKey) {
+                "text", "heading", "label_plain" -> "none"
+                "divider_h", "bracket_left", "bracket_right" -> "auto"
+                else -> "#6C8EBF"
+            },
+        )
         val strokeWidth = map["strokeWidth"]?.toFloatOrNull()?.coerceIn(0.5f, 12f) ?: 1.6f
         val dashStyle = when {
             map["dashed"] == "1" && (map["dashPattern"]?.contains("1") == true || map["dashPattern"]?.contains("2") == true) -> DashStyle.DOTTED
@@ -46,7 +54,11 @@ object MxStyleParser {
         val rounded = map["rounded"] == "1" || shapeKey == "rounded_rect" || shapeKey == "pill"
         val cornerRadius = map["arcSize"]?.toFloatOrNull()?.coerceIn(0f, 50f) ?: 12f
         val shadow = map["shadow"] == "1"
-        val fontColor = normalizeColor(map["fontColor"], default = "#1E293B")
+        val rawFont = map["fontColor"]
+        val fontColor = when {
+            rawFont.isNullOrBlank() || rawFont.equals("auto", true) || rawFont.equals("default", true) -> "auto"
+            else -> normalizeColor(rawFont, default = "auto")
+        }
         val fontSize = map["fontSize"]?.toFloatOrNull()?.coerceIn(8f, 64f) ?: 13f
         val fontFamily = map["fontFamily"]?.takeIf { it.isNotBlank() } ?: "Inter"
         val fontStyleInt = map["fontStyle"]?.toIntOrNull() ?: 0
@@ -57,6 +69,9 @@ object MxStyleParser {
         val align = TextAlignMode.fromDrawio(map["align"])
         val isContainer = map["container"] == "1" || map.containsKey("swimlane") || shapeKey == "swimlane" || shapeKey == "group_box"
         val imageUrl = map["image"]
+        val lineP1 = parsePoint(map["gdP1"])
+        val lineP2 = parsePoint(map["gdP2"])
+        val braceApex = map["gdApex"]?.toFloatOrNull()?.coerceIn(0.12f, 0.88f) ?: 0.5f
 
         val extras = map.filterKeys { it !in knownKeys && it != shapeKey }
 
@@ -80,6 +95,9 @@ object MxStyleParser {
             align = align,
             isContainer = isContainer,
             imageDataUrl = imageUrl,
+            lineP1 = lineP1,
+            lineP2 = lineP2,
+            braceApex = braceApex,
             extraProps = extras,
         )
     }
@@ -256,6 +274,9 @@ object MxStyleParser {
         if (fontStyle != 0) parts["fontStyle"] = fontStyle.toString()
         parts["align"] = style.align.drawioValue
         style.imageDataUrl?.let { parts["image"] = it }
+        style.lineP1?.let { parts["gdP1"] = "${formatFloat(it.x)},${formatFloat(it.y)}" }
+        style.lineP2?.let { parts["gdP2"] = "${formatFloat(it.x)},${formatFloat(it.y)}" }
+        if (style.braceApex != 0.5f) parts["gdApex"] = formatFloat(style.braceApex)
         style.extraProps.forEach { (k, v) -> if (k !in parts) parts[k] = v }
 
         return parts.entries.joinToString(";") { (k, v) ->
@@ -268,7 +289,8 @@ object MxStyleParser {
         val knownKeys = setOf(
             "strokeColor", "strokeWidth", "dashed", "dashPattern", "edgeStyle",
             "curved", "startArrow", "endArrow", "fontColor", "fontSize",
-            "exitX", "exitY", "entryX", "entryY",
+            "fontFamily", "fontStyle", "labelBackgroundColor",
+            "exitX", "exitY", "entryX", "entryY", "gdLblX", "gdLblY",
         )
         val strokeColor = normalizeColor(map["strokeColor"], default = "#475569")
         val strokeWidth = map["strokeWidth"]?.toFloatOrNull()?.coerceIn(0.5f, 10f) ?: 1.8f
@@ -287,8 +309,19 @@ object MxStyleParser {
         }
         val startArrow = ArrowType.fromDrawio(map["startArrow"])
         val endArrow = if (map.containsKey("endArrow")) ArrowType.fromDrawio(map["endArrow"]) else ArrowType.CLASSIC
-        val fontColor = normalizeColor(map["fontColor"], default = "#1E293B")
-        val fontSize = map["fontSize"]?.toFloatOrNull()?.coerceIn(8f, 32f) ?: 11.5f
+        val rawFont = map["fontColor"]
+        val fontColor = when {
+            rawFont.isNullOrBlank() || rawFont.equals("auto", true) || rawFont.equals("default", true) -> "auto"
+            else -> normalizeColor(rawFont, default = "auto")
+        }
+        val fontSize = map["fontSize"]?.toFloatOrNull()?.coerceIn(8f, 48f) ?: 12f
+        val fontFamily = map["fontFamily"]?.takeIf { it.isNotBlank() } ?: "Inter"
+        val fontStyleInt = map["fontStyle"]?.toIntOrNull() ?: 0
+        val bold = (fontStyleInt and 1) != 0
+        val italic = (fontStyleInt and 2) != 0
+        val underline = (fontStyleInt and 4) != 0
+        val strikethrough = (fontStyleInt and 8) != 0
+        val labelBgColor = normalizeColor(map["labelBackgroundColor"], default = "none")
         val extras = map.filterKeys { it !in knownKeys }
 
         return EdgeStyle(
@@ -300,6 +333,12 @@ object MxStyleParser {
             endArrow = endArrow,
             fontColor = fontColor,
             fontSize = fontSize,
+            fontFamily = fontFamily,
+            bold = bold,
+            italic = italic,
+            underline = underline,
+            strikethrough = strikethrough,
+            labelBgColor = labelBgColor,
             extraProps = extras,
         )
     }
@@ -334,6 +373,15 @@ object MxStyleParser {
         parts["endArrow"] = style.endArrow.drawioValue
         parts["fontColor"] = style.fontColor
         parts["fontSize"] = style.fontSize.toInt().toString()
+        parts["fontFamily"] = style.fontFamily
+        val fontStyle = (if (style.bold) 1 else 0) or
+            (if (style.italic) 2 else 0) or
+            (if (style.underline) 4 else 0) or
+            (if (style.strikethrough) 8 else 0)
+        if (fontStyle != 0) parts["fontStyle"] = fontStyle.toString()
+        parts["labelBackgroundColor"] = style.labelBgColor
+        if (edge.labelOffsetX != 0f) parts["gdLblX"] = formatFloat(edge.labelOffsetX)
+        if (edge.labelOffsetY != 0f) parts["gdLblY"] = formatFloat(edge.labelOffsetY)
         edge.exitX?.let { parts["exitX"] = formatFloat(it) }
         edge.exitY?.let { parts["exitY"] = formatFloat(it) }
         edge.entryX?.let { parts["entryX"] = formatFloat(it) }
@@ -345,9 +393,19 @@ object MxStyleParser {
 
     fun normalizeColor(raw: String?, default: String): String {
         if (raw.isNullOrBlank() || raw.equals("default", ignoreCase = true)) return default
+        if (raw.equals("auto", ignoreCase = true)) return "auto"
         if (raw.equals("none", ignoreCase = true)) return "none"
         val cleaned = if (raw.startsWith("#")) raw else "#$raw"
         return if (cleaned.length == 4 || cleaned.length == 7 || cleaned.length == 9) cleaned.uppercase() else default
+    }
+
+    private fun parsePoint(raw: String?): PointFData? {
+        if (raw.isNullOrBlank()) return null
+        val p = raw.split(',')
+        if (p.size != 2) return null
+        val x = p[0].toFloatOrNull() ?: return null
+        val y = p[1].toFloatOrNull() ?: return null
+        return PointFData(x, y)
     }
 
     private fun formatFloat(v: Float): String {

@@ -190,6 +190,8 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
             canRedo = false,
             isDirty = markDirty,
             openSheet = EditorSheet.NONE,
+            isFullscreen = true,
+            showLeftSidebar = true,
         )
         _screen.value = AppScreen.EDITOR
     }
@@ -234,6 +236,14 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         _editor.update { it.copy(isFullscreen = !it.isFullscreen) }
     }
 
+    fun setFullscreen(fullscreen: Boolean) {
+        _editor.update { if (it.isFullscreen == fullscreen) it else it.copy(isFullscreen = fullscreen) }
+    }
+
+    fun notifyToast(message: String) {
+        emitToast(message)
+    }
+
     fun toggleLeftSidebar() {
         _editor.update { it.copy(showLeftSidebar = !it.showLeftSidebar) }
     }
@@ -270,6 +280,30 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openLabelEditor(cellId: String?) {
         _editor.update { it.copy(editingLabelCellId = cellId) }
+    }
+
+    fun openTableCellEditor(cellId: String, row: Int, col: Int) {
+        _editor.update { it.copy(editingTableCell = TableCellRef(cellId, row.coerceIn(0, 2), col.coerceIn(0, 2))) }
+    }
+
+    fun closeTableCellEditor() {
+        _editor.update { it.copy(editingTableCell = null) }
+    }
+
+    fun updateTableCellText(cellId: String, row: Int, col: Int, text: String) {
+        commitMutation { doc ->
+            doc.updatePage(doc.activePageId) { page ->
+                page.copy(
+                    cells = page.cells.map { c ->
+                        if (c is VertexCell && c.id == cellId) {
+                            val grid = ShapeVectorRenderer.parseTableCells(c.value, 3, 3)
+                            grid[row.coerceIn(0, 2)][col.coerceIn(0, 2)] = text
+                            c.copy(value = ShapeVectorRenderer.serializeTableCells(grid))
+                        } else c
+                    }
+                )
+            }
+        }
     }
 
     fun openRenameDocument(open: Boolean) {
@@ -549,7 +583,17 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                             }
                         }
-                        cell.copy(x = nx, y = ny)
+                        val actualDx = nx - cell.x
+                        val actualDy = ny - cell.y
+                        val movedStyle = if (cell.style.lineP1 != null && cell.style.lineP2 != null) {
+                            val p1 = cell.style.lineP1
+                            val p2 = cell.style.lineP2
+                            cell.style.copy(
+                                lineP1 = PointFData(p1.x + actualDx, p1.y + actualDy),
+                                lineP2 = PointFData(p2.x + actualDx, p2.y + actualDy),
+                            )
+                        } else cell.style
+                        cell.copy(x = nx, y = ny, style = movedStyle)
                     } else cell
                 }
             )
@@ -567,7 +611,7 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
             state.document.updatePage(state.document.activePageId) { page ->
                 page.copy(
                     cells = page.cells.map { cell ->
-                        if (cell is VertexCell && cell.id in state.selectedCellIds) {
+                        if (cell is VertexCell && cell.id in state.selectedCellIds && cell.style.lineP1 == null) {
                             cell.copy(
                                 x = if (snappedGuideX) cell.x else snapValue(cell.x),
                                 y = if (snappedGuideY) cell.y else snapValue(cell.y),
@@ -607,6 +651,107 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         _editor.update { it.copy(document = updated, isDirty = true) }
+    }
+
+    fun rotateVertexLive(cellId: String, rotationDeg: Float) {
+        val updated = _editor.value.document.updatePage(_editor.value.document.activePageId) { page ->
+            page.copy(
+                cells = page.cells.map { c ->
+                    if (c is VertexCell && c.id == cellId) {
+                        c.copy(rotation = rotationDeg)
+                    } else c
+                }
+            )
+        }
+        _editor.update { it.copy(document = updated, isDirty = true) }
+    }
+
+    fun update1DEndpointsLive(cellId: String, p1: PointFData, p2: PointFData) {
+        val minX = minOf(p1.x, p2.x)
+        val minY = minOf(p1.y, p2.y)
+        val w = abs(p2.x - p1.x).coerceAtLeast(16f)
+        val h = abs(p2.y - p1.y).coerceAtLeast(16f)
+        val updated = _editor.value.document.updatePage(_editor.value.document.activePageId) { page ->
+            page.copy(
+                cells = page.cells.map { c ->
+                    if (c is VertexCell && c.id == cellId) {
+                        c.copy(
+                            x = minX,
+                            y = minY,
+                            width = w,
+                            height = h,
+                            rotation = 0f,
+                            style = c.style.copy(lineP1 = p1, lineP2 = p2),
+                        )
+                    } else c
+                }
+            )
+        }
+        _editor.update { it.copy(document = updated, isDirty = true) }
+    }
+
+    fun updateBraceApexLive(cellId: String, apex: Float) {
+        val clamped = apex.coerceIn(0.12f, 0.88f)
+        val updated = _editor.value.document.updatePage(_editor.value.document.activePageId) { page ->
+            page.copy(
+                cells = page.cells.map { c ->
+                    if (c is VertexCell && c.id == cellId) {
+                        c.copy(style = c.style.copy(braceApex = clamped))
+                    } else c
+                }
+            )
+        }
+        _editor.update { it.copy(document = updated, isDirty = true) }
+    }
+
+    fun updateEdgeWaypointsLive(edgeId: String, waypoints: List<PointFData>) {
+        val updated = _editor.value.document.updatePage(_editor.value.document.activePageId) { page ->
+            page.copy(
+                cells = page.cells.map { c ->
+                    if (c is EdgeCell && c.id == edgeId) {
+                        c.copy(waypoints = waypoints)
+                    } else c
+                }
+            )
+        }
+        _editor.update { it.copy(document = updated, isDirty = true) }
+    }
+
+    fun resetEdgeWaypoints(edgeId: String) {
+        commitMutation { doc ->
+            doc.updatePage(doc.activePageId) { page ->
+                page.copy(
+                    cells = page.cells.map { c ->
+                        if (c is EdgeCell && c.id == edgeId) c.copy(waypoints = emptyList()) else c
+                    }
+                )
+            }
+        }
+    }
+
+    fun updateEdgeLabelOffsetLive(edgeId: String, offsetX: Float, offsetY: Float) {
+        val updated = _editor.value.document.updatePage(_editor.value.document.activePageId) { page ->
+            page.copy(
+                cells = page.cells.map { c ->
+                    if (c is EdgeCell && c.id == edgeId) {
+                        c.copy(labelOffsetX = offsetX, labelOffsetY = offsetY)
+                    } else c
+                }
+            )
+        }
+        _editor.update { it.copy(document = updated, isDirty = true) }
+    }
+
+    fun resetEdgeLabelOffset(edgeId: String) {
+        commitMutation { doc ->
+            doc.updatePage(doc.activePageId) { page ->
+                page.copy(
+                    cells = page.cells.map { c ->
+                        if (c is EdgeCell && c.id == edgeId) c.copy(labelOffsetX = 0f, labelOffsetY = 0f) else c
+                    }
+                )
+            }
+        }
     }
 
     fun updateSelectedVertexStyle(transform: (CellStyle) -> CellStyle) {

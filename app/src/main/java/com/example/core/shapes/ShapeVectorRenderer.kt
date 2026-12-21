@@ -96,32 +96,104 @@ object ShapeVectorRenderer {
         }
     }
 
+    fun isTableShape(shapeKey: String): Boolean = shapeKey == "table_box" || shapeKey == "cross_table"
+
+    fun is1DLine(shapeKey: String): Boolean = shapeKey == "divider_h"
+
+    fun is1DBrace(shapeKey: String): Boolean = shapeKey == "bracket_left" || shapeKey == "bracket_right"
+
+    fun is1DShape(shapeKey: String): Boolean = is1DLine(shapeKey) || is1DBrace(shapeKey)
+
+    fun parseTableCells(value: String, rows: Int = 3, cols: Int = 3): Array<Array<String>> {
+        val grid = Array(rows) { Array(cols) { "" } }
+        if (value.isBlank()) return grid
+        val lines = value.split('\n')
+        for (r in 0 until min(rows, lines.size)) {
+            val parts = lines[r].split('|')
+            for (c in 0 until min(cols, parts.size)) {
+                grid[r][c] = parts[c]
+            }
+        }
+        return grid
+    }
+
+    fun serializeTableCells(grid: Array<Array<String>>): String {
+        return grid.joinToString("\n") { row -> row.joinToString("|") }
+    }
+
+    fun resolve1DEndpoints(cell: VertexCell): Pair<PointFData, PointFData> {
+        val s = cell.style
+        if (s.lineP1 != null && s.lineP2 != null) return s.lineP1 to s.lineP2
+        return if (is1DBrace(s.shapeKey)) {
+            PointFData(cell.x + cell.width / 2f, cell.y) to PointFData(cell.x + cell.width / 2f, cell.y + cell.height)
+        } else {
+            PointFData(cell.x, cell.y + cell.height / 2f) to PointFData(cell.x + cell.width, cell.y + cell.height / 2f)
+        }
+    }
+
+    fun braceCenterPoint(cell: VertexCell): PointFData {
+        val (p1, p2) = resolve1DEndpoints(cell)
+        val t = cell.style.braceApex.coerceIn(0.12f, 0.88f)
+        val bx = p1.x + (p2.x - p1.x) * t
+        val by = p1.y + (p2.y - p1.y) * t
+        val dx = p2.x - p1.x
+        val dy = p2.y - p1.y
+        val len = hypot(dx, dy).coerceAtLeast(1f)
+        val nx = -dy / len
+        val ny = dx / len
+        val sign = if (cell.style.shapeKey == "bracket_left") 1f else -1f
+        val depth = min(22f, len * 0.22f).coerceAtLeast(12f)
+        return PointFData(bx + nx * depth * sign, by + ny * depth * sign)
+    }
+
+    fun effectiveTextColor(
+        rawHex: String?,
+        hasFill: Boolean,
+        fillColorInt: Int,
+        darkCanvas: Boolean,
+    ): Int {
+        if (rawHex.isNullOrBlank() || rawHex.equals("auto", true) || rawHex.equals("default", true)) {
+            return if (hasFill) {
+                val lum = 0.299 * Color.red(fillColorInt) + 0.587 * Color.green(fillColorInt) + 0.114 * Color.blue(fillColorInt)
+                if (lum < 140) Color.parseColor("#F1F5F9") else Color.parseColor("#0F172A")
+            } else {
+                if (darkCanvas) Color.parseColor("#F1F5F9") else Color.parseColor("#0F172A")
+            }
+        }
+        val parsed = parseColorSafe(rawHex, if (darkCanvas) Color.parseColor("#F1F5F9") else Color.parseColor("#0F172A"))
+        // Prevent legacy saved dark/light default text from becoming invisible on transparent shapes
+        if (!hasFill) {
+            val lum = 0.299 * Color.red(parsed) + 0.587 * Color.green(parsed) + 0.114 * Color.blue(parsed)
+            if (darkCanvas && rawHex.equals("#1E293B", true)) return Color.parseColor("#F1F5F9")
+            if (!darkCanvas && rawHex.equals("#FFFFFF", true)) return Color.parseColor("#0F172A")
+            if (darkCanvas && lum < 45) return Color.parseColor("#F1F5F9")
+        }
+        return parsed
+    }
+
     fun renderPage(
         canvas: Canvas,
         page: DiagramPage,
         drawLabels: Boolean = true,
+        darkCanvas: Boolean = false,
     ) {
         val visibleLayers = page.visibleLayerIds()
         val vertexMap = page.cells.filterIsInstance<VertexCell>().associateBy { it.id }
 
-        // Render layer-by-layer preserving z-order
         val orderedLayers = page.layers.filter { it.visible }.map { it.id }
         val layerRank = orderedLayers.withIndex().associate { it.value to it.index }
 
         val visibleCells = page.cells.filter { it.parentId in visibleLayers || (orderedLayers.contains("1") && it.parentId.isBlank()) }
             .sortedBy { layerRank[it.parentId] ?: 0 }
 
-        // Pass 1: containers & swimlanes first
         visibleCells.filterIsInstance<VertexCell>().filter { it.style.isContainer }.forEach {
-            drawVertex(canvas, it, drawLabels)
+            drawVertex(canvas, it, drawLabels, darkCanvas = darkCanvas)
         }
-        // Pass 2: edges
         visibleCells.filterIsInstance<EdgeCell>().forEach {
-            drawEdge(canvas, it, vertexMap, drawLabels)
+            drawEdge(canvas, it, vertexMap, drawLabels, isSelected = false, darkCanvas = darkCanvas)
         }
-        // Pass 3: regular vertices
         visibleCells.filterIsInstance<VertexCell>().filterNot { it.style.isContainer }.forEach {
-            drawVertex(canvas, it, drawLabels)
+            drawVertex(canvas, it, drawLabels, darkCanvas = darkCanvas)
         }
     }
 
@@ -144,7 +216,7 @@ object ShapeVectorRenderer {
             style = shapeDef.toCellStyle().copy(strokeWidth = 1.9f / scale.coerceAtLeast(0.25f)),
         )
         canvas.save()
-        drawVertex(canvas, cell, drawLabel = false, overrideStrokePx = 1.9f)
+        drawVertex(canvas, cell, drawLabel = false, overrideStrokePx = 1.9f, darkCanvas = false)
         canvas.restore()
     }
 
@@ -153,11 +225,17 @@ object ShapeVectorRenderer {
         cell: VertexCell,
         drawLabel: Boolean = true,
         overrideStrokePx: Float? = null,
+        darkCanvas: Boolean = false,
     ) {
         val s = cell.style
         val alpha = (s.opacity * 255f).toInt().coerceIn(10, 255)
         val fillColor = applyAlpha(parseColorSafe(s.fillColor, Color.TRANSPARENT), alpha)
-        val strokeColor = applyAlpha(parseColorSafe(s.strokeColor, Color.TRANSPARENT), alpha)
+        val baseStroke = if (s.strokeColor.equals("auto", true)) {
+            if (darkCanvas) Color.parseColor("#CBD5E1") else Color.parseColor("#334155")
+        } else {
+            parseColorSafe(s.strokeColor, Color.TRANSPARENT)
+        }
+        val strokeColor = applyAlpha(baseStroke, alpha)
         val strokeWidth = overrideStrokePx ?: s.strokeWidth
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -752,29 +830,44 @@ object ShapeVectorRenderer {
                 if (hasStroke) canvas.drawPath(p, strokePaint)
             }
             "divider_h" -> {
-                canvas.drawLine(rect.left, rect.centerY(), rect.right, rect.centerY(), strokePaint)
+                val (p1, p2) = resolve1DEndpoints(cell)
+                canvas.drawLine(p1.x, p1.y, p2.x, p2.y, strokePaint)
             }
-            "bracket_left" -> {
+            "bracket_left", "bracket_right" -> {
+                val (p1, p2) = resolve1DEndpoints(cell)
+                val apexT = s.braceApex.coerceIn(0.12f, 0.88f)
+                val dx = p2.x - p1.x
+                val dy = p2.y - p1.y
+                val len = hypot(dx, dy).coerceAtLeast(1f)
+                val ux = dx / len
+                val uy = dy / len
+                val nx = -uy
+                val ny = ux
+                val sign = if (s.shapeKey == "bracket_left") 1f else -1f
+                val d = min(22f, len * 0.22f).coerceAtLeast(12f)
+                val shoulder1 = min(len * 0.16f, len * apexT * 0.7f)
+                val shoulder2 = min(len * 0.16f, len * (1f - apexT) * 0.7f)
+                val tipBaseX = p1.x + dx * apexT
+                val tipBaseY = p1.y + dy * apexT
+                val tipX = tipBaseX + nx * d * sign
+                val tipY = tipBaseY + ny * d * sign
+                val midInX1 = p1.x + ux * shoulder1 + nx * (d * 0.45f) * sign
+                val midInY1 = p1.y + uy * shoulder1 + ny * (d * 0.45f) * sign
+                val preTipX = tipBaseX - ux * min(8f, len * apexT * 0.3f) + nx * (d * 0.45f) * sign
+                val preTipY = tipBaseY - uy * min(8f, len * apexT * 0.3f) + ny * (d * 0.45f) * sign
+                val postTipX = tipBaseX + ux * min(8f, len * (1f - apexT) * 0.3f) + nx * (d * 0.45f) * sign
+                val postTipY = tipBaseY + uy * min(8f, len * (1f - apexT) * 0.3f) + ny * (d * 0.45f) * sign
+                val midInX2 = p2.x - ux * shoulder2 + nx * (d * 0.45f) * sign
+                val midInY2 = p2.y - uy * shoulder2 + ny * (d * 0.45f) * sign
+
                 val p = Path().apply {
-                    moveTo(rect.right, rect.top)
-                    quadTo(rect.centerX(), rect.top, rect.centerX(), rect.top + rect.height() * 0.25f)
-                    lineTo(rect.centerX(), rect.centerY() - 6f)
-                    lineTo(rect.left, rect.centerY())
-                    lineTo(rect.centerX(), rect.centerY() + 6f)
-                    lineTo(rect.centerX(), rect.bottom - rect.height() * 0.25f)
-                    quadTo(rect.centerX(), rect.bottom, rect.right, rect.bottom)
-                }
-                canvas.drawPath(p, strokePaint)
-            }
-            "bracket_right" -> {
-                val p = Path().apply {
-                    moveTo(rect.left, rect.top)
-                    quadTo(rect.centerX(), rect.top, rect.centerX(), rect.top + rect.height() * 0.25f)
-                    lineTo(rect.centerX(), rect.centerY() - 6f)
-                    lineTo(rect.right, rect.centerY())
-                    lineTo(rect.centerX(), rect.centerY() + 6f)
-                    lineTo(rect.centerX(), rect.bottom - rect.height() * 0.25f)
-                    quadTo(rect.centerX(), rect.bottom, rect.left, rect.bottom)
+                    moveTo(p1.x, p1.y)
+                    quadTo(p1.x + nx * (d * 0.45f) * sign, p1.y + ny * (d * 0.45f) * sign, midInX1, midInY1)
+                    lineTo(preTipX, preTipY)
+                    lineTo(tipX, tipY)
+                    lineTo(postTipX, postTipY)
+                    lineTo(midInX2, midInY2)
+                    quadTo(p2.x + nx * (d * 0.45f) * sign, p2.y + ny * (d * 0.45f) * sign, p2.x, p2.y)
                 }
                 canvas.drawPath(p, strokePaint)
             }
@@ -802,8 +895,8 @@ object ShapeVectorRenderer {
             }
         }
 
-        if (drawLabel && cell.value.isNotBlank()) {
-            drawVertexLabel(canvas, rect, cell)
+        if (drawLabel && cell.value.isNotBlank() && !is1DShape(s.shapeKey)) {
+            drawVertexLabel(canvas, rect, cell, darkCanvas = darkCanvas, hasFill = hasFill, fillColorInt = fillColor)
         }
         canvas.restore()
     }
@@ -844,9 +937,16 @@ object ShapeVectorRenderer {
         }
     }
 
-    private fun drawVertexLabel(canvas: Canvas, rect: RectF, cell: VertexCell) {
+    private fun drawVertexLabel(
+        canvas: Canvas,
+        rect: RectF,
+        cell: VertexCell,
+        darkCanvas: Boolean = false,
+        hasFill: Boolean = false,
+        fillColorInt: Int = Color.TRANSPARENT,
+    ) {
         val s = cell.style
-        val textColor = parseColorSafe(s.fontColor, Color.parseColor("#1E293B"))
+        val textColor = effectiveTextColor(s.fontColor, hasFill, fillColorInt, darkCanvas)
         val tfStyle = when {
             s.bold && s.italic -> Typeface.BOLD_ITALIC
             s.bold -> Typeface.BOLD
@@ -869,6 +969,30 @@ object ShapeVectorRenderer {
         val lines = cell.value.split('\n')
         val padH = 10f
         val lineHeight = paint.fontSpacing * 1.05f
+
+        // Render per-cell text for Table / Cross Matrix shapes
+        if (isTableShape(s.shapeKey)) {
+            val grid = parseTableCells(cell.value, 3, 3)
+            val cw = rect.width() / 3f
+            val ch = rect.height() / 3f
+            paint.textAlign = Paint.Align.CENTER
+            for (r in 0 until 3) {
+                for (c in 0 until 3) {
+                    val txt = grid[r][c]
+                    if (txt.isBlank()) continue
+                    val cellL = rect.left + c * cw
+                    val cellT = rect.top + r * ch
+                    val maxChars = max(2, ((cw - 8f) / (paint.textSize * 0.56f)).toInt())
+                    val clipped = if (txt.length > maxChars) txt.take(maxChars - 1) + "…" else txt
+                    canvas.save()
+                    canvas.clipRect(cellL + 2f, cellT + 2f, cellL + cw - 2f, cellT + ch - 2f)
+                    val baseline = cellT + ch / 2f - (paint.descent() + paint.ascent()) / 2f
+                    canvas.drawText(clipped, cellL + cw / 2f, baseline, paint)
+                    canvas.restore()
+                }
+            }
+            return
+        }
 
         // Containers & swimlanes anchor label in top header strip
         if (s.isContainer || s.shapeKey in setOf("swimlane", "pool", "wf_browser", "seq_frame", "package_box")) {
@@ -990,40 +1114,96 @@ object ShapeVectorRenderer {
         }
     }
 
-    fun buildEdgePath(edge: EdgeCell, start: PointFData, end: PointFData): Path {
-        val path = Path()
-        path.moveTo(start.x, start.y)
-        when {
-            edge.waypoints.isNotEmpty() -> {
-                edge.waypoints.forEach { path.lineTo(it.x, it.y) }
-                path.lineTo(end.x, end.y)
-            }
-            edge.style.routeMode == RouteMode.STRAIGHT -> {
-                path.lineTo(end.x, end.y)
-            }
-            edge.style.routeMode == RouteMode.CURVED -> {
-                val dx = end.x - start.x
-                val dy = end.y - start.y
-                if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
-                    path.cubicTo(start.x + dx * 0.5f, start.y, end.x - dx * 0.5f, end.y, end.x, end.y)
+    /** Returns canonical polyline points [start, w1, ..., end] for orthogonal / straight edges. */
+    fun computeOrthoPolyline(edge: EdgeCell, start: PointFData, end: PointFData): List<PointFData> {
+        if (edge.style.routeMode == RouteMode.STRAIGHT) {
+            return if (edge.waypoints.isNotEmpty()) listOf(start) + edge.waypoints + listOf(end) else listOf(start, end)
+        }
+        if (edge.waypoints.isNotEmpty()) {
+            return listOf(start) + edge.waypoints + listOf(end)
+        }
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        return if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+            val midX = start.x + dx / 2f
+            listOf(start, PointFData(midX, start.y), PointFData(midX, end.y), end)
+        } else {
+            val midY = start.y + dy / 2f
+            listOf(start, PointFData(start.x, midY), PointFData(end.x, midY), end)
+        }
+    }
+
+    /** Quadratic Bézier control point so curve passes through `midPoint` at t = 0.5. */
+    fun computeCurveQuadControl(start: PointFData, end: PointFData, midPoint: PointFData): PointFData {
+        return PointFData(
+            2f * midPoint.x - 0.5f * (start.x + end.x),
+            2f * midPoint.y - 0.5f * (start.y + end.y),
+        )
+    }
+
+    /** Default cubic Bézier control points for curved S-connectors when no custom midpoint is dragged. */
+    fun defaultCubicControls(start: PointFData, end: PointFData): Pair<PointFData, PointFData> {
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        return if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+            PointFData(start.x + dx * 0.5f, start.y) to PointFData(end.x - dx * 0.5f, end.y)
+        } else {
+            PointFData(start.x, start.y + dy * 0.5f) to PointFData(end.x, end.y - dy * 0.5f)
+        }
+    }
+
+    /** Exact midpoint point ON the edge (t = 0.5 for curves, middle of polyline for elbows). */
+    fun edgeMidpoint(edge: EdgeCell, start: PointFData, end: PointFData): PointFData {
+        return when (edge.style.routeMode) {
+            RouteMode.CURVED -> {
+                if (edge.waypoints.isNotEmpty()) {
+                    edge.waypoints.first()
                 } else {
-                    path.cubicTo(start.x, start.y + dy * 0.5f, end.x, end.y - dy * 0.5f, end.x, end.y)
+                    val (c1, c2) = defaultCubicControls(start, end)
+                    // Cubic Bezier at t = 0.5
+                    PointFData(
+                        0.125f * start.x + 0.375f * c1.x + 0.375f * c2.x + 0.125f * end.x,
+                        0.125f * start.y + 0.375f * c1.y + 0.375f * c2.y + 0.125f * end.y,
+                    )
                 }
             }
             else -> {
-                // Smooth orthogonal elbow routing
-                val dx = end.x - start.x
-                val dy = end.y - start.y
-                if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
-                    val midX = start.x + dx / 2f
-                    path.lineTo(midX, start.y)
-                    path.lineTo(midX, end.y)
-                } else {
-                    val midY = start.y + dy / 2f
-                    path.lineTo(start.x, midY)
-                    path.lineTo(end.x, midY)
-                }
+                val pts = computeOrthoPolyline(edge, start, end)
+                val midIdx = (pts.size - 1) / 2
+                val a = pts[midIdx]
+                val b = pts[(midIdx + 1).coerceAtMost(pts.lastIndex)]
+                PointFData((a.x + b.x) / 2f, (a.y + b.y) / 2f)
+            }
+        }
+    }
+
+    fun edgeLabelAnchor(edge: EdgeCell, start: PointFData, end: PointFData): PointFData {
+        val mid = edgeMidpoint(edge, start, end)
+        return PointFData(mid.x + edge.labelOffsetX, mid.y + edge.labelOffsetY)
+    }
+
+    fun buildEdgePath(edge: EdgeCell, start: PointFData, end: PointFData): Path {
+        val path = Path()
+        path.moveTo(start.x, start.y)
+        when (edge.style.routeMode) {
+            RouteMode.STRAIGHT -> {
+                edge.waypoints.forEach { path.lineTo(it.x, it.y) }
                 path.lineTo(end.x, end.y)
+            }
+            RouteMode.CURVED -> {
+                if (edge.waypoints.isNotEmpty()) {
+                    val ctrl = computeCurveQuadControl(start, end, edge.waypoints.first())
+                    path.quadTo(ctrl.x, ctrl.y, end.x, end.y)
+                } else {
+                    val (c1, c2) = defaultCubicControls(start, end)
+                    path.cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
+                }
+            }
+            RouteMode.ORTHOGONAL -> {
+                val pts = computeOrthoPolyline(edge, start, end)
+                for (i in 1 until pts.size) {
+                    path.lineTo(pts[i].x, pts[i].y)
+                }
             }
         }
         return path
@@ -1035,6 +1215,7 @@ object ShapeVectorRenderer {
         vertexMap: Map<String, VertexCell>,
         drawLabel: Boolean = true,
         isSelected: Boolean = false,
+        darkCanvas: Boolean = false,
     ) {
         val (start, end) = resolveEdgeEndpoints(edge, vertexMap)
         val strokeColor = if (isSelected) Color.parseColor("#2563EB") else parseColorSafe(edge.style.strokeColor, Color.parseColor("#475569"))
@@ -1055,53 +1236,130 @@ object ShapeVectorRenderer {
         val path = buildEdgePath(edge, start, end)
         canvas.drawPath(path, strokePaint)
 
-        // Arrow tangents
+        // Exact curve & polyline tangent arrowheads
         val (endFrom, endTo) = lastSegment(edge, start, end)
         drawArrowHead(canvas, endFrom, endTo, edge.style.endArrow, strokeColor, sw)
         val (startFrom, startTo) = firstSegment(edge, start, end)
         drawArrowHead(canvas, startTo, startFrom, edge.style.startArrow, strokeColor, sw)
 
         if (drawLabel && edge.value.isNotBlank()) {
-            val mid = PointFData((start.x + end.x) / 2f, (start.y + end.y) / 2f)
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = parseColorSafe(edge.style.fontColor, Color.parseColor("#1E293B"))
-                textSize = edge.style.fontSize
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            val es = edge.style
+            val anchor = edgeLabelAnchor(edge, start, end)
+            val bgColorInt = parseColorSafe(es.labelBgColor, Color.TRANSPARENT)
+            val hasBg = !es.labelBgColor.equals("none", true) && bgColorInt != Color.TRANSPARENT
+            val tfStyle = when {
+                es.bold && es.italic -> Typeface.BOLD_ITALIC
+                es.bold -> Typeface.BOLD
+                es.italic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
             }
-            val tw = textPaint.measureText(edge.value)
-            val pill = RectF(mid.x - tw / 2f - 6f, mid.y - 11f, mid.x + tw / 2f + 6f, mid.y + 7f)
-            canvas.drawRoundRect(pill, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 255, 255, 255) })
-            canvas.drawText(edge.value, mid.x, mid.y + 2f, textPaint)
+            val baseTf = when {
+                es.fontFamily.contains("mono", true) || es.fontFamily.contains("jetbrains", true) -> Typeface.MONOSPACE
+                es.fontFamily.contains("serif", true) || es.fontFamily.contains("georgia", true) -> Typeface.SERIF
+                else -> Typeface.SANS_SERIF
+            }
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = effectiveTextColor(es.fontColor, hasBg, bgColorInt, darkCanvas)
+                textSize = es.fontSize
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(baseTf, tfStyle)
+                isUnderlineText = es.underline
+                isStrikeThruText = es.strikethrough
+            }
+            val lines = edge.value.split('\n')
+            val lh = textPaint.fontSpacing * 1.05f
+            val maxTw = lines.maxOfOrNull { textPaint.measureText(it) } ?: 0f
+            val totalH = lines.size * lh
+            if (hasBg) {
+                val pill = RectF(
+                    anchor.x - maxTw / 2f - 6f,
+                    anchor.y - totalH / 2f - 4f,
+                    anchor.x + maxTw / 2f + 6f,
+                    anchor.y + totalH / 2f + 4f,
+                )
+                canvas.drawRoundRect(pill, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColorInt })
+            }
+            var ty = anchor.y - totalH / 2f + lh * 0.76f
+            lines.forEach { ln ->
+                canvas.drawText(ln, anchor.x, ty, textPaint)
+                ty += lh
+            }
         }
     }
 
     private fun lastSegment(edge: EdgeCell, start: PointFData, end: PointFData): Pair<PointFData, PointFData> {
-        if (edge.waypoints.isNotEmpty()) return edge.waypoints.last() to end
-        if (edge.style.routeMode == RouteMode.ORTHOGONAL) {
-            val dx = end.x - start.x
-            val dy = end.y - start.y
-            return if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
-                PointFData(start.x + dx / 2f, end.y) to end
-            } else {
-                PointFData(end.x, start.y + dy / 2f) to end
+        return when (edge.style.routeMode) {
+            RouteMode.CURVED -> {
+                if (edge.waypoints.isNotEmpty()) {
+                    val ctrl = computeCurveQuadControl(start, end, edge.waypoints.first())
+                    ctrl to end
+                } else {
+                    val (_, c2) = defaultCubicControls(start, end)
+                    // Avoid zero-length tangent if c2 == end
+                    if (hypot(end.x - c2.x, end.y - c2.y) < 0.5f) start to end else c2 to end
+                }
+            }
+            RouteMode.ORTHOGONAL -> {
+                val pts = computeOrthoPolyline(edge, start, end)
+                val prev = pts.dropLast(1).lastOrNull { hypot(end.x - it.x, end.y - it.y) > 0.5f } ?: start
+                prev to end
+            }
+            RouteMode.STRAIGHT -> {
+                val prev = edge.waypoints.lastOrNull() ?: start
+                prev to end
             }
         }
-        return start to end
     }
 
     private fun firstSegment(edge: EdgeCell, start: PointFData, end: PointFData): Pair<PointFData, PointFData> {
-        if (edge.waypoints.isNotEmpty()) return start to edge.waypoints.first()
-        if (edge.style.routeMode == RouteMode.ORTHOGONAL) {
-            val dx = end.x - start.x
-            val dy = end.y - start.y
-            return if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
-                start to PointFData(start.x + dx / 2f, start.y)
-            } else {
-                start to PointFData(start.x, start.y + dy / 2f)
+        return when (edge.style.routeMode) {
+            RouteMode.CURVED -> {
+                if (edge.waypoints.isNotEmpty()) {
+                    val ctrl = computeCurveQuadControl(start, end, edge.waypoints.first())
+                    start to ctrl
+                } else {
+                    val (c1, _) = defaultCubicControls(start, end)
+                    if (hypot(c1.x - start.x, c1.y - start.y) < 0.5f) start to end else start to c1
+                }
+            }
+            RouteMode.ORTHOGONAL -> {
+                val pts = computeOrthoPolyline(edge, start, end)
+                val nxt = pts.drop(1).firstOrNull { hypot(it.x - start.x, it.y - start.y) > 0.5f } ?: end
+                start to nxt
+            }
+            RouteMode.STRAIGHT -> {
+                val nxt = edge.waypoints.firstOrNull() ?: end
+                start to nxt
             }
         }
-        return start to end
+    }
+
+    fun drawArrowHeadPreview(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        type: ArrowType,
+        color: Int,
+        isStart: Boolean,
+    ) {
+        val cy = height / 2f
+        val pad = width * 0.16f
+        val p1 = PointFData(pad, cy)
+        val p2 = PointFData(width - pad, cy)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            this.color = color
+            strokeWidth = 2.4f
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawLine(p1.x, p1.y, p2.x, p2.y, paint)
+        if (type != ArrowType.NONE) {
+            if (isStart) {
+                drawArrowHead(canvas, p2, p1, type, color, 2.2f)
+            } else {
+                drawArrowHead(canvas, p1, p2, type, color, 2.2f)
+            }
+        }
     }
 
     private fun drawArrowHead(

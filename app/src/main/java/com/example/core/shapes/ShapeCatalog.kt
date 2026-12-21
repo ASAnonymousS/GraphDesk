@@ -27,16 +27,24 @@ data class ShapeDef(
 ) {
     fun defaultInsertText(): String = ""
 
-    fun toCellStyle(): CellStyle = CellStyle(
-        shapeKey = key,
-        fillColor = defaultFill,
-        strokeColor = defaultStroke,
-        strokeWidth = if (defaultStroke == "none") 0f else 1.6f,
-        rounded = rounded,
-        fontColor = if (defaultFill.equals("#1E293B", true) || defaultFill.equals("#0F172A", true) || defaultFill.equals("#2563EB", true)) "#FFFFFF" else "#1E293B",
-        align = align,
-        isContainer = isContainer,
-    )
+    fun toCellStyle(): CellStyle {
+        val isTextOnly = key in setOf("text", "heading", "label_plain")
+        val is1D = key in setOf("divider_h", "bracket_left", "bracket_right")
+        return CellStyle(
+            shapeKey = key,
+            fillColor = defaultFill,
+            strokeColor = if (is1D) "auto" else defaultStroke,
+            strokeWidth = if (defaultStroke == "none") 0f else 1.8f,
+            rounded = rounded,
+            fontColor = when {
+                isTextOnly || defaultFill.equals("none", true) -> "auto"
+                defaultFill.equals("#1E293B", true) || defaultFill.equals("#0F172A", true) || defaultFill.equals("#2563EB", true) -> "#FFFFFF"
+                else -> "#1E293B"
+            },
+            align = align,
+            isContainer = isContainer,
+        )
+    }
 }
 
 /**
@@ -99,15 +107,15 @@ object ShapeCatalog {
         ShapeDef("callout", "Callout", "general", 140f, 80f, "Note", "#FFF2CC", "#D6B656", keywords = "speech bubble"),
         ShapeDef("note", "Sticky Note", "general", 126f, 90f, "Note", "#FFF2CC", "#D6B656", keywords = "memo folded"),
         ShapeDef("list_box", "List", "general", 150f, 110f, "List\n• Item 1\n• Item 2\n• Item 3", "#F8FAFC", "#64748B", align = TextAlignMode.LEFT, keywords = "items menu"),
-        ShapeDef("table_box", "Table", "general", 180f, 110f, "Table", "#F8FAFC", "#64748B", keywords = "grid rows columns"),
+        ShapeDef("table_box", "Table", "general", 210f, 126f, "", "#F8FAFC", "#64748B", keywords = "grid rows columns"),
         ShapeDef("cylinder", "Cylinder", "general", 104f, 92f, "Storage", "#E1D5E7", "#9673A6", keywords = "database barrel"),
         ShapeDef("cube", "Cube", "general", 110f, 96f, "Cube", "#DAE8FC", "#6C8EBF", keywords = "3d box"),
         ShapeDef("tape", "Tape", "general", 130f, 64f, "Tape", "#FFE6CC", "#D79B00", keywords = "ribbon wave"),
         ShapeDef("bevel_card", "Card", "general", 120f, 80f, "Card", "#F5F5F5", "#666666", keywords = "corner cut"),
         ShapeDef("internal_storage", "Internal Storage", "general", 116f, 84f, "Memory", "#E1D5E7", "#9673A6"),
-        ShapeDef("bracket_left", "Left Bracket", "general", 44f, 110f, "", "none", "#475569", keywords = "curly brace"),
-        ShapeDef("bracket_right", "Right Bracket", "general", 44f, 110f, "", "none", "#475569", keywords = "curly brace"),
-        ShapeDef("divider_h", "Divider Line", "general", 180f, 24f, "", "none", "#64748B", keywords = "horizontal rule"),
+        ShapeDef("bracket_left", "Left Bracket", "general", 44f, 110f, "", "none", "auto", keywords = "curly brace"),
+        ShapeDef("bracket_right", "Right Bracket", "general", 44f, 110f, "", "none", "auto", keywords = "curly brace"),
+        ShapeDef("divider_h", "Divider Line", "general", 180f, 24f, "", "none", "auto", keywords = "horizontal rule"),
     )
 
     private val flowchartShapes = listOf(

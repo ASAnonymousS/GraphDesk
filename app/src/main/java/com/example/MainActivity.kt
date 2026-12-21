@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 viewModel.setThemeMode(next)
                             },
-                            onConnectDrive = { launchGoogleAccountPicker() },
+                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
                             onRefreshDrive = { viewModel.refreshDriveFiles() },
                             onOpenDriveFile = viewModel::openFromDrive,
                         )
@@ -226,7 +226,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel.navigateTo(if (editorState.record != null) AppScreen.EDITOR else AppScreen.HUB)
                             },
                             onImportLibrary = { importLibraryLauncher.launch(arrayOf("*/*")) },
-                            onConnectDrive = { launchGoogleAccountPicker() },
+                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
                         )
                     }
 
@@ -234,7 +234,11 @@ class MainActivity : ComponentActivity() {
                         ConnectDriveDialog(
                             driveState = driveState,
                             linkedEmail = settings.driveAccountEmail,
-                            onLaunchAccountPicker = { launchGoogleAccountPicker() },
+                            onSelectAccount = { email -> viewModel.connectDriveWithAccount(email) },
+                            onLaunchAccountPicker = {
+                                viewModel.showDriveConnectDialog(false)
+                                launchGoogleAccountPicker()
+                            },
                             onDisconnect = {
                                 viewModel.disconnectDrive()
                                 viewModel.showDriveConnectDialog(false)

@@ -1,5 +1,6 @@
 package com.example.ui.editor
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatAlignLeft
 import androidx.compose.material.icons.rounded.FormatAlignRight
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -58,7 +60,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,8 +92,12 @@ private val drawioFillPresets = listOf(
 )
 
 private val drawioStrokePresets = listOf(
-    "#6C8EBF", "#82B366", "#D6B656", "#D79B00", "#B85450", "#9673A6",
+    "auto", "#6C8EBF", "#82B366", "#D6B656", "#D79B00", "#B85450", "#9673A6",
     "#0284C7", "#16A34A", "#475569", "#0F172A", "none",
+)
+
+private val drawioTextPresets = listOf(
+    "auto", "#0F172A", "#FFFFFF", "#475569", "#2563EB", "#16A34A", "#DC2626", "#D97706", "#7C3AED",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,6 +108,8 @@ fun StyleInspectorSheet(
     onUpdateEdgeStyle: ((EdgeStyle) -> EdgeStyle) -> Unit,
     onUpdateLabel: (String, String) -> Unit,
     onSetGeometry: (x: Float?, y: Float?, width: Float?, height: Float?, rotation: Float?) -> Unit,
+    onResetEdgeBend: (String) -> Unit = {},
+    onResetEdgeLabel: (String) -> Unit = {},
     onBringFront: () -> Unit,
     onSendBack: () -> Unit,
     onDuplicate: () -> Unit,
@@ -110,6 +124,8 @@ fun StyleInspectorSheet(
             onUpdateEdgeStyle = onUpdateEdgeStyle,
             onUpdateLabel = onUpdateLabel,
             onSetGeometry = onSetGeometry,
+            onResetEdgeBend = onResetEdgeBend,
+            onResetEdgeLabel = onResetEdgeLabel,
             onBringFront = onBringFront,
             onSendBack = onSendBack,
             onDuplicate = onDuplicate,
@@ -122,7 +138,7 @@ fun StyleInspectorSheet(
     }
 }
 
-private enum class ColorPickerTarget { NONE, FILL, STROKE, FONT, EDGE_STROKE }
+private enum class ColorPickerTarget { NONE, FILL, STROKE, FONT, EDGE_STROKE, EDGE_FONT, EDGE_LABEL_BG }
 
 @Composable
 fun StyleInspectorContent(
@@ -131,6 +147,8 @@ fun StyleInspectorContent(
     onUpdateEdgeStyle: ((EdgeStyle) -> EdgeStyle) -> Unit,
     onUpdateLabel: (String, String) -> Unit,
     onSetGeometry: (x: Float?, y: Float?, width: Float?, height: Float?, rotation: Float?) -> Unit,
+    onResetEdgeBend: (String) -> Unit = {},
+    onResetEdgeLabel: (String) -> Unit = {},
     onBringFront: () -> Unit,
     onSendBack: () -> Unit,
     onDuplicate: () -> Unit,
@@ -158,7 +176,11 @@ fun StyleInspectorContent(
             edge = firstEdge,
             onUpdateEdgeStyle = onUpdateEdgeStyle,
             onUpdateLabel = onUpdateLabel,
-            onOpenColorPicker = { colorPickerTarget = ColorPickerTarget.EDGE_STROKE },
+            onOpenLineColorPicker = { colorPickerTarget = ColorPickerTarget.EDGE_STROKE },
+            onOpenFontColorPicker = { colorPickerTarget = ColorPickerTarget.EDGE_FONT },
+            onOpenLabelBgPicker = { colorPickerTarget = ColorPickerTarget.EDGE_LABEL_BG },
+            onResetBend = { onResetEdgeBend(firstEdge.id) },
+            onResetLabel = { onResetEdgeLabel(firstEdge.id) },
             onBringFront = onBringFront,
             onSendBack = onSendBack,
             onDelete = onDelete,
@@ -189,14 +211,16 @@ fun StyleInspectorContent(
             when (activeTab) {
                 0 -> { // Style
                     val s = firstVertex.style
-                    ColorSwatchRow(
-                        title = "Fill Color",
-                        presets = drawioFillPresets,
-                        currentHex = s.fillColor,
-                        onSelect = { hex -> onUpdateVertexStyle { it.copy(fillColor = hex) } },
-                        onOpenSpectrum = { colorPickerTarget = ColorPickerTarget.FILL },
-                    )
-                    Spacer(Modifier.height(12.dp))
+                    if (!ShapeVectorRenderer.is1DShape(s.shapeKey)) {
+                        ColorSwatchRow(
+                            title = "Fill Color",
+                            presets = drawioFillPresets,
+                            currentHex = s.fillColor,
+                            onSelect = { hex -> onUpdateVertexStyle { it.copy(fillColor = hex) } },
+                            onOpenSpectrum = { colorPickerTarget = ColorPickerTarget.FILL },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
                     ColorSwatchRow(
                         title = "Border Color",
                         presets = drawioStrokePresets,
@@ -227,34 +251,36 @@ fun StyleInspectorContent(
                             )
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Rounded corners", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = s.rounded,
-                            onCheckedChange = { r ->
-                                onUpdateVertexStyle { it.copy(rounded = r, cornerRadius = if (r && it.cornerRadius <= 0f) 15f else it.cornerRadius) }
-                            },
-                        )
-                    }
-                    if (s.rounded || s.shapeKey.contains("round")) {
-                        Text("Corner Roundness: ${s.cornerRadius.roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = s.cornerRadius.coerceIn(0f, 50f),
-                            onValueChange = { r -> onUpdateVertexStyle { it.copy(rounded = r > 0f, cornerRadius = r) } },
-                            valueRange = 0f..50f,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Drop shadow", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = s.shadow, onCheckedChange = { sh -> onUpdateVertexStyle { it.copy(shadow = sh) } })
+                    if (!ShapeVectorRenderer.is1DShape(s.shapeKey)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Rounded corners", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = s.rounded,
+                                onCheckedChange = { r ->
+                                    onUpdateVertexStyle { it.copy(rounded = r, cornerRadius = if (r && it.cornerRadius <= 0f) 15f else it.cornerRadius) }
+                                },
+                            )
+                        }
+                        if (s.rounded || s.shapeKey.contains("round")) {
+                            Text("Corner Roundness: ${s.cornerRadius.roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                            Slider(
+                                value = s.cornerRadius.coerceIn(0f, 50f),
+                                onValueChange = { r -> onUpdateVertexStyle { it.copy(rounded = r > 0f, cornerRadius = r) } },
+                                valueRange = 0f..50f,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Drop shadow", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = s.shadow, onCheckedChange = { sh -> onUpdateVertexStyle { it.copy(shadow = sh) } })
+                        }
                     }
                 }
                 1 -> { // Text
@@ -266,7 +292,12 @@ fun StyleInspectorContent(
                             draftText = it
                             onUpdateLabel(firstVertex.id, it)
                         },
-                        label = { Text("Label (--- for divider)") },
+                        label = {
+                            Text(
+                                if (ShapeVectorRenderer.isTableShape(s.shapeKey)) "Table data (double-tap cell on canvas)"
+                                else "Label (--- for divider)"
+                            )
+                        },
                         minLines = 2,
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth().testTag("inspector_label_input"),
@@ -278,7 +309,6 @@ fun StyleInspectorContent(
                         onValueChange = { fs -> onUpdateVertexStyle { it.copy(fontSize = fs) } },
                         valueRange = 8f..48f,
                     )
-                    // Short-form text style toggles: B, I, U, S
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -329,7 +359,7 @@ fun StyleInspectorContent(
                     Spacer(Modifier.height(10.dp))
                     ColorSwatchRow(
                         title = "Text Color",
-                        presets = drawioStrokePresets,
+                        presets = drawioTextPresets,
                         currentHex = s.fontColor,
                         onSelect = { hex -> onUpdateVertexStyle { it.copy(fontColor = hex) } },
                         onOpenSpectrum = { colorPickerTarget = ColorPickerTarget.FONT },
@@ -426,7 +456,7 @@ fun StyleInspectorContent(
         ColorPickerTarget.STROKE -> firstVertex?.let { v ->
             ColorPickerDialog(
                 title = "Border Color",
-                initialHex = v.style.strokeColor,
+                initialHex = if (v.style.strokeColor.equals("auto", true)) "#475569" else v.style.strokeColor,
                 allowNone = true,
                 onSelect = { hex ->
                     onUpdateVertexStyle { it.copy(strokeColor = hex) }
@@ -438,7 +468,7 @@ fun StyleInspectorContent(
         ColorPickerTarget.FONT -> firstVertex?.let { v ->
             ColorPickerDialog(
                 title = "Text Color",
-                initialHex = v.style.fontColor,
+                initialHex = if (v.style.fontColor.equals("auto", true)) "#1E293B" else v.style.fontColor,
                 allowNone = false,
                 onSelect = { hex ->
                     onUpdateVertexStyle { it.copy(fontColor = hex) }
@@ -459,6 +489,30 @@ fun StyleInspectorContent(
                 onDismiss = { colorPickerTarget = ColorPickerTarget.NONE },
             )
         }
+        ColorPickerTarget.EDGE_FONT -> firstEdge?.let { e ->
+            ColorPickerDialog(
+                title = "Label Text Color",
+                initialHex = if (e.style.fontColor.equals("auto", true)) "#1E293B" else e.style.fontColor,
+                allowNone = false,
+                onSelect = { hex ->
+                    onUpdateEdgeStyle { it.copy(fontColor = hex) }
+                    colorPickerTarget = ColorPickerTarget.NONE
+                },
+                onDismiss = { colorPickerTarget = ColorPickerTarget.NONE },
+            )
+        }
+        ColorPickerTarget.EDGE_LABEL_BG -> firstEdge?.let { e ->
+            ColorPickerDialog(
+                title = "Label Background",
+                initialHex = if (e.style.labelBgColor.equals("none", true)) "#FFFFFF" else e.style.labelBgColor,
+                allowNone = true,
+                onSelect = { hex ->
+                    onUpdateEdgeStyle { it.copy(labelBgColor = hex) }
+                    colorPickerTarget = ColorPickerTarget.NONE
+                },
+                onDismiss = { colorPickerTarget = ColorPickerTarget.NONE },
+            )
+        }
         ColorPickerTarget.NONE -> Unit
     }
 }
@@ -468,91 +522,181 @@ private fun ConnectorInspectorBody(
     edge: EdgeCell,
     onUpdateEdgeStyle: ((EdgeStyle) -> EdgeStyle) -> Unit,
     onUpdateLabel: (String, String) -> Unit,
-    onOpenColorPicker: () -> Unit,
+    onOpenLineColorPicker: () -> Unit,
+    onOpenFontColorPicker: () -> Unit,
+    onOpenLabelBgPicker: () -> Unit,
+    onResetBend: () -> Unit,
+    onResetLabel: () -> Unit,
     onBringFront: () -> Unit,
     onSendBack: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val es = edge.style
+    var activeTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Line", "Label")
     var draftLabel by remember(edge.id, edge.value) { mutableStateOf(edge.value) }
+
     Column(modifier = modifier.verticalScroll(rememberScrollState())) {
         Text("Connector", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Drag either endpoint on the canvas to snap it to another shape.",
+            "Drag endpoints to reattach, or drag midpoint handles to bend.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(12.dp))
-        ColorSwatchRow(
-            title = "Line Color",
-            presets = drawioStrokePresets.filterNot { it == "none" },
-            currentHex = es.strokeColor,
-            onSelect = { hex -> onUpdateEdgeStyle { it.copy(strokeColor = hex) } },
-            onOpenSpectrum = onOpenColorPicker,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text("Line Width: ${String.format("%.1f", es.strokeWidth)} px", style = MaterialTheme.typography.labelLarge)
-        Slider(
-            value = es.strokeWidth,
-            onValueChange = { w -> onUpdateEdgeStyle { it.copy(strokeWidth = w) } },
-            valueRange = 0.5f..10f,
-        )
-        Text("Routing Style", style = MaterialTheme.typography.labelLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(RouteMode.entries) { rm ->
-                FilterChip(
-                    selected = es.routeMode == rm,
-                    onClick = { onUpdateEdgeStyle { it.copy(routeMode = rm) } },
-                    label = { Text(rm.displayName, maxLines = 1) },
-                )
-            }
-        }
         Spacer(Modifier.height(8.dp))
-        Text("End Arrowhead", style = MaterialTheme.typography.labelLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(ArrowType.entries) { at ->
-                FilterChip(
-                    selected = es.endArrow == at,
-                    onClick = { onUpdateEdgeStyle { it.copy(endArrow = at) } },
-                    label = { Text(at.displayName, maxLines = 1) },
+
+        TabRow(selectedTabIndex = activeTab) {
+            tabs.forEachIndexed { idx, title ->
+                Tab(
+                    selected = activeTab == idx,
+                    onClick = { activeTab = idx },
+                    text = { Text(title, maxLines = 1) },
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text("Start Arrowhead", style = MaterialTheme.typography.labelLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(ArrowType.entries) { at ->
-                FilterChip(
-                    selected = es.startArrow == at,
-                    onClick = { onUpdateEdgeStyle { it.copy(startArrow = at) } },
-                    label = { Text(at.displayName, maxLines = 1) },
+        Spacer(Modifier.height(12.dp))
+
+        when (activeTab) {
+            0 -> {
+                ColorSwatchRow(
+                    title = "Line Color",
+                    presets = drawioStrokePresets.filterNot { it == "none" || it == "auto" },
+                    currentHex = es.strokeColor,
+                    onSelect = { hex -> onUpdateEdgeStyle { it.copy(strokeColor = hex) } },
+                    onOpenSpectrum = onOpenLineColorPicker,
                 )
+                Spacer(Modifier.height(12.dp))
+                Text("Line Width: ${String.format("%.1f", es.strokeWidth)} px", style = MaterialTheme.typography.labelLarge)
+                Slider(
+                    value = es.strokeWidth,
+                    onValueChange = { w -> onUpdateEdgeStyle { it.copy(strokeWidth = w) } },
+                    valueRange = 0.5f..10f,
+                )
+                Text("Routing Style", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(RouteMode.entries) { rm ->
+                        FilterChip(
+                            selected = es.routeMode == rm,
+                            onClick = { onUpdateEdgeStyle { it.copy(routeMode = rm) } },
+                            label = { Text(rm.displayName, maxLines = 1) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("End Arrowhead", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                ArrowSymbolRow(
+                    selected = es.endArrow,
+                    isStart = false,
+                    onSelect = { at -> onUpdateEdgeStyle { it.copy(endArrow = at) } },
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Start Arrowhead", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                ArrowSymbolRow(
+                    selected = es.startArrow,
+                    isStart = true,
+                    onSelect = { at -> onUpdateEdgeStyle { it.copy(startArrow = at) } },
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Dash Pattern", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DashStyle.entries.forEach { d ->
+                        FilterChip(
+                            selected = es.dashStyle == d,
+                            onClick = { onUpdateEdgeStyle { it.copy(dashStyle = d) } },
+                            label = { Text(d.displayName, maxLines = 1) },
+                        )
+                    }
+                }
+                if (edge.waypoints.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onResetBend, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reset Curve / Elbow Bend")
+                    }
+                }
+            }
+            1 -> {
+                OutlinedTextField(
+                    value = draftLabel,
+                    onValueChange = {
+                        draftLabel = it
+                        onUpdateLabel(edge.id, it)
+                    },
+                    label = { Text("Connector Label (drag on canvas to move)") },
+                    minLines = 1,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("edge_label_input"),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Font Size: ${es.fontSize.toInt()} sp", style = MaterialTheme.typography.labelLarge)
+                Slider(
+                    value = es.fontSize,
+                    onValueChange = { fs -> onUpdateEdgeStyle { it.copy(fontSize = fs) } },
+                    valueRange = 8f..40f,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FormatToggleChip("B", es.bold, FontWeight.Bold, FontStyle.Normal, TextDecoration.None, "Edge Bold") {
+                        onUpdateEdgeStyle { it.copy(bold = !it.bold) }
+                    }
+                    FormatToggleChip("I", es.italic, FontWeight.Normal, FontStyle.Italic, TextDecoration.None, "Edge Italic") {
+                        onUpdateEdgeStyle { it.copy(italic = !it.italic) }
+                    }
+                    FormatToggleChip("U", es.underline, FontWeight.Normal, FontStyle.Normal, TextDecoration.Underline, "Edge Underline") {
+                        onUpdateEdgeStyle { it.copy(underline = !it.underline) }
+                    }
+                    FormatToggleChip("S", es.strikethrough, FontWeight.Normal, FontStyle.Normal, TextDecoration.LineThrough, "Edge Strikethrough") {
+                        onUpdateEdgeStyle { it.copy(strikethrough = !it.strikethrough) }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Font", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(FontChoice.entries) { fc ->
+                        FilterChip(
+                            selected = es.fontFamily.equals(fc.drawioName, ignoreCase = true) ||
+                                (es.fontFamily == "Helvetica" && fc == FontChoice.INTER),
+                            onClick = { onUpdateEdgeStyle { it.copy(fontFamily = fc.drawioName) } },
+                            label = { Text(fc.displayName, maxLines = 1) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                ColorSwatchRow(
+                    title = "Text Color",
+                    presets = drawioTextPresets,
+                    currentHex = es.fontColor,
+                    onSelect = { hex -> onUpdateEdgeStyle { it.copy(fontColor = hex) } },
+                    onOpenSpectrum = onOpenFontColorPicker,
+                )
+                Spacer(Modifier.height(10.dp))
+                ColorSwatchRow(
+                    title = "Label Background",
+                    presets = listOf("none", "#FFFFFF", "#F8FAFC", "#0F172A", "#DAE8FC", "#FFF2CC"),
+                    currentHex = es.labelBgColor,
+                    onSelect = { hex -> onUpdateEdgeStyle { it.copy(labelBgColor = hex) } },
+                    onOpenSpectrum = onOpenLabelBgPicker,
+                )
+                if (edge.labelOffsetX != 0f || edge.labelOffsetY != 0f) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = onResetLabel, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Center Label on Line")
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text("Dash Pattern", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DashStyle.entries.forEach { d ->
-                FilterChip(
-                    selected = es.dashStyle == d,
-                    onClick = { onUpdateEdgeStyle { it.copy(dashStyle = d) } },
-                    label = { Text(d.displayName, maxLines = 1) },
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = draftLabel,
-            onValueChange = {
-                draftLabel = it
-                onUpdateLabel(edge.id, it)
-            },
-            label = { Text("Connector Label") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+
         Spacer(Modifier.height(14.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             FilledTonalButton(onClick = onBringFront, modifier = Modifier.weight(1f).height(48.dp)) {
                 Text("Front")
@@ -570,6 +714,52 @@ private fun ConnectorInspectorBody(
             Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Delete Line")
+        }
+    }
+}
+
+@Composable
+private fun ArrowSymbolRow(
+    selected: ArrowType,
+    isStart: Boolean,
+    onSelect: (ArrowType) -> Unit,
+) {
+    val density = LocalDensity.current
+    val fgColor = MaterialTheme.colorScheme.onSurface
+    val primaryColor = MaterialTheme.colorScheme.primary
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(ArrowType.entries) { at ->
+            val isSelected = selected == at
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                border = androidx.compose.foundation.BorderStroke(
+                    width = if (isSelected) 1.8.dp else 1.dp,
+                    color = if (isSelected) primaryColor else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .width(56.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onSelect(at) }
+                    .semantics { contentDescription = "${if (isStart) "Start" else "End"} arrowhead ${at.displayName}" }
+                    .testTag("arrow_${if (isStart) "start" else "end"}_${at.name.lowercase()}"),
+            ) {
+                Canvas(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp)) {
+                    val scale = density.density.coerceAtLeast(1f)
+                    val wLogical = size.width / scale
+                    val hLogical = size.height / scale
+                    val tintArgb = (if (isSelected) primaryColor else fgColor).toArgb()
+                    drawIntoCanvas { c ->
+                        val nc = c.nativeCanvas
+                        nc.save()
+                        nc.scale(scale, scale)
+                        ShapeVectorRenderer.drawArrowHeadPreview(nc, wLogical, hLogical, at, tintArgb, isStart)
+                        nc.restore()
+                    }
+                }
+            }
         }
     }
 }
@@ -593,7 +783,7 @@ private fun FormatToggleChip(
             .size(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .testTag("fmt_${contentDescription.lowercase()}"),
+            .testTag("fmt_${contentDescription.lowercase().replace(' ', '_')}"),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
@@ -640,13 +830,16 @@ private fun ColorSwatchRow(
         ) {
             Text(title, style = MaterialTheme.typography.labelLarge)
             Text(
-                text = if (currentHex.equals("none", true)) "None" else currentHex.uppercase(),
+                text = when {
+                    currentHex.equals("none", true) -> "None"
+                    currentHex.equals("auto", true) -> "Auto"
+                    else -> currentHex.uppercase()
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            // RGB/Spectrum color picker trigger button
             item {
                 Box(
                     modifier = Modifier
@@ -669,7 +862,11 @@ private fun ColorSwatchRow(
             }
             items(presets) { hex ->
                 val isSelected = currentHex.equals(hex, ignoreCase = true)
-                val parsed = if (hex == "none") Color.Transparent else Color(ShapeVectorRenderer.parseColorSafe(hex))
+                val parsed = when {
+                    hex == "none" -> Color.Transparent
+                    hex == "auto" -> MaterialTheme.colorScheme.surfaceContainerHighest
+                    else -> Color(ShapeVectorRenderer.parseColorSafe(hex))
+                }
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -686,6 +883,8 @@ private fun ColorSwatchRow(
                 ) {
                     if (hex == "none") {
                         Text("∅", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (hex == "auto") {
+                        Text("A", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }

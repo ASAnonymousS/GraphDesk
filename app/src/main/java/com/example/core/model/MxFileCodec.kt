@@ -384,6 +384,8 @@ object MxFileCodec {
                                             entryX = styleMap["entryX"]?.toFloatOrNull(),
                                             entryY = styleMap["entryY"]?.toFloatOrNull(),
                                             waypoints = c.waypoints.toList(),
+                                            labelOffsetX = styleMap["gdLblX"]?.toFloatOrNull() ?: 0f,
+                                            labelOffsetY = styleMap["gdLblY"]?.toFloatOrNull() ?: 0f,
                                             style = MxStyleParser.toEdgeStyle(c.styleRaw),
                                         )
                                     )

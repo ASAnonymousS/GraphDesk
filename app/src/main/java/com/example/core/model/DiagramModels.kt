@@ -136,7 +136,7 @@ data class CellStyle(
     val rounded: Boolean = false,
     val cornerRadius: Float = 12f,
     val shadow: Boolean = false,
-    val fontColor: String = "#1E293B",
+    val fontColor: String = "auto",
     val fontSize: Float = 13f,
     val fontFamily: String = "Inter",
     val bold: Boolean = false,
@@ -146,6 +146,9 @@ data class CellStyle(
     val align: TextAlignMode = TextAlignMode.CENTER,
     val isContainer: Boolean = false,
     val imageDataUrl: String? = null,
+    val lineP1: PointFData? = null,
+    val lineP2: PointFData? = null,
+    val braceApex: Float = 0.5f,
     val extraProps: Map<String, String> = emptyMap(),
 )
 
@@ -156,8 +159,14 @@ data class EdgeStyle(
     val routeMode: RouteMode = RouteMode.ORTHOGONAL,
     val startArrow: ArrowType = ArrowType.NONE,
     val endArrow: ArrowType = ArrowType.CLASSIC,
-    val fontColor: String = "#1E293B",
-    val fontSize: Float = 11.5f,
+    val fontColor: String = "auto",
+    val fontSize: Float = 12f,
+    val fontFamily: String = "Inter",
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
+    val labelBgColor: String = "none",
     val extraProps: Map<String, String> = emptyMap(),
 )
 
@@ -194,6 +203,8 @@ data class EdgeCell(
     val entryX: Float? = null,
     val entryY: Float? = null,
     val waypoints: List<PointFData> = emptyList(),
+    val labelOffsetX: Float = 0f,
+    val labelOffsetY: Float = 0f,
     val style: EdgeStyle = EdgeStyle(),
 ) : DiagramCell
 
