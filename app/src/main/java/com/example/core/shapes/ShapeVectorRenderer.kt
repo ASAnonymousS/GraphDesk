@@ -1,5 +1,6 @@
 package com.example.core.shapes
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -13,16 +14,20 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.util.Base64
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
 import com.example.core.model.AnchorPort
 import com.example.core.model.ArrowType
 import com.example.core.model.BoundsF
 import com.example.core.model.DashStyle
 import com.example.core.model.DiagramPage
 import com.example.core.model.EdgeCell
+import com.example.core.model.FontChoice
 import com.example.core.model.PointFData
 import com.example.core.model.RouteMode
 import com.example.core.model.TextAlignMode
 import com.example.core.model.VertexCell
+import com.example.core.model.VerticalAlignMode
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -36,6 +41,58 @@ import kotlin.math.sin
  * miniature library thumbnails, PNG bitmaps, and PdfDocument pages share 100% WYSIWYG parity.
  */
 object ShapeVectorRenderer {
+
+    private var appContext: Context? = null
+    private val fontCache = mutableMapOf<FontChoice, Typeface?>()
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    fun fontResId(choice: FontChoice): Int = when (choice) {
+        FontChoice.INTER -> R.font.inter
+        FontChoice.JAKARTA -> R.font.plus_jakarta_sans
+        FontChoice.ROBOTO -> R.font.roboto
+        FontChoice.OPEN_SANS -> R.font.open_sans
+        FontChoice.LATO -> R.font.lato
+        FontChoice.MONTSERRAT -> R.font.montserrat
+        FontChoice.POPPINS -> R.font.poppins
+        FontChoice.NUNITO -> R.font.nunito
+        FontChoice.WORK_SANS -> R.font.work_sans
+        FontChoice.DM_SANS -> R.font.dm_sans
+        FontChoice.SPACE_GROTESK -> R.font.space_grotesk
+        FontChoice.OUTFIT -> R.font.outfit
+        FontChoice.OSWALD -> R.font.oswald
+        FontChoice.RALEWAY -> R.font.raleway
+        FontChoice.UBUNTU -> R.font.ubuntu
+        FontChoice.MERRIWEATHER -> R.font.merriweather
+        FontChoice.PLAYFAIR -> R.font.playfair_display
+        FontChoice.LORA -> R.font.lora
+        FontChoice.LIBRE_BASKERVILLE -> R.font.libre_baskerville
+        FontChoice.JETBRAINS_MONO -> R.font.jetbrains_mono
+        FontChoice.ROBOTO_MONO -> R.font.roboto_mono
+        FontChoice.FIRA_CODE -> R.font.fira_code
+        FontChoice.SOURCE_CODE_PRO -> R.font.source_code_pro
+        FontChoice.CAVEAT -> R.font.caveat
+        FontChoice.PACIFICO -> R.font.pacifico
+    }
+
+    fun resolveTypeface(fontFamily: String, tfStyle: Int): Typeface {
+        val choice = FontChoice.fromDrawio(fontFamily)
+        val loaded = synchronized(fontCache) {
+            fontCache.getOrPut(choice) {
+                appContext?.let { ctx ->
+                    runCatching { ResourcesCompat.getFont(ctx, fontResId(choice)) }.getOrNull()
+                }
+            }
+        }
+        val base = loaded ?: when (choice) {
+            FontChoice.JETBRAINS_MONO, FontChoice.ROBOTO_MONO, FontChoice.FIRA_CODE, FontChoice.SOURCE_CODE_PRO -> Typeface.MONOSPACE
+            FontChoice.MERRIWEATHER, FontChoice.PLAYFAIR, FontChoice.LORA, FontChoice.LIBRE_BASKERVILLE -> Typeface.SERIF
+            else -> Typeface.SANS_SERIF
+        }
+        return Typeface.create(base, tfStyle)
+    }
 
     private val bitmapCache = object : LinkedHashMap<Int, Bitmap>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean = size > 24
@@ -1008,15 +1065,10 @@ object ShapeVectorRenderer {
             s.italic -> Typeface.ITALIC
             else -> Typeface.NORMAL
         }
-        val baseTypeface = when {
-            s.fontFamily.contains("mono", true) || s.fontFamily.contains("jetbrains", true) -> Typeface.MONOSPACE
-            s.fontFamily.contains("serif", true) || s.fontFamily.contains("georgia", true) -> Typeface.SERIF
-            else -> Typeface.SANS_SERIF
-        }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
             textSize = s.fontSize
-            typeface = Typeface.create(baseTypeface, tfStyle)
+            typeface = resolveTypeface(s.fontFamily, tfStyle)
             isUnderlineText = s.underline
             isStrikeThruText = s.strikethrough
         }
@@ -1066,8 +1118,14 @@ object ShapeVectorRenderer {
         }
 
         val totalHeight = lines.size * lineHeight
-        var y = rect.centerY() - totalHeight / 2f + lineHeight * 0.72f
-        if (y < rect.top + lineHeight) y = rect.top + lineHeight * 0.9f
+        val padV = 8f
+        var y = when (s.verticalAlign) {
+            VerticalAlignMode.TOP -> rect.top + padV + lineHeight * 0.72f
+            VerticalAlignMode.MIDDLE -> (rect.centerY() - totalHeight / 2f + lineHeight * 0.72f)
+                .coerceAtLeast(rect.top + lineHeight * 0.85f)
+            VerticalAlignMode.BOTTOM -> (rect.bottom - padV - totalHeight + lineHeight * 0.72f)
+                .coerceAtLeast(rect.top + lineHeight * 0.85f)
+        }
 
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = parseColorSafe(s.strokeColor, Color.parseColor("#64748B"))
@@ -1082,9 +1140,9 @@ object ShapeVectorRenderer {
                 return@forEachIndexed
             }
             paint.typeface = if (idx == 0 && (s.shapeKey.startsWith("uml_") || s.shapeKey == "er_entity")) {
-                Typeface.create(baseTypeface, Typeface.BOLD)
+                resolveTypeface(s.fontFamily, Typeface.BOLD)
             } else {
-                Typeface.create(baseTypeface, tfStyle)
+                resolveTypeface(s.fontFamily, tfStyle)
             }
             paint.textAlign = when (s.align) {
                 TextAlignMode.LEFT -> Paint.Align.LEFT
@@ -1361,16 +1419,11 @@ object ShapeVectorRenderer {
                 es.italic -> Typeface.ITALIC
                 else -> Typeface.NORMAL
             }
-            val baseTf = when {
-                es.fontFamily.contains("mono", true) || es.fontFamily.contains("jetbrains", true) -> Typeface.MONOSPACE
-                es.fontFamily.contains("serif", true) || es.fontFamily.contains("georgia", true) -> Typeface.SERIF
-                else -> Typeface.SANS_SERIF
-            }
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = effectiveTextColor(es.fontColor, hasBg, bgColorInt, darkCanvas)
                 textSize = es.fontSize
                 textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(baseTf, tfStyle)
+                typeface = resolveTypeface(es.fontFamily, tfStyle)
                 isUnderlineText = es.underline
                 isStrikeThruText = es.strikethrough
             }

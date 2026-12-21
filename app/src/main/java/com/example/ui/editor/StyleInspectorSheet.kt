@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -32,7 +34,12 @@ import androidx.compose.material.icons.rounded.FormatAlignLeft
 import androidx.compose.material.icons.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignCenter
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -68,6 +75,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,6 +93,7 @@ import com.example.core.model.FontChoice
 import com.example.core.model.RouteMode
 import com.example.core.model.TextAlignMode
 import com.example.core.model.VertexCell
+import com.example.core.model.VerticalAlignMode
 import com.example.core.shapes.ShapeVectorRenderer
 import kotlin.math.roundToInt
 
@@ -332,10 +342,12 @@ fun StyleInspectorContent(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    Text("Horizontal Alignment", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextAlignMode.entries.forEach { align ->
                             IconButton(
                                 onClick = { onUpdateVertexStyle { it.copy(align = align) } },
+                                modifier = Modifier.testTag("align_h_${align.drawioValue}"),
                             ) {
                                 Icon(
                                     imageVector = when (align) {
@@ -349,18 +361,32 @@ fun StyleInspectorContent(
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("Font", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(FontChoice.entries) { fc ->
-                            FilterChip(
-                                selected = s.fontFamily.equals(fc.drawioName, ignoreCase = true) ||
-                                    (s.fontFamily == "Helvetica" && fc == FontChoice.INTER),
-                                onClick = { onUpdateVertexStyle { it.copy(fontFamily = fc.drawioName) } },
-                                label = { Text(fc.displayName, maxLines = 1) },
-                            )
+                    Spacer(Modifier.height(4.dp))
+                    Text("Vertical Alignment", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        VerticalAlignMode.entries.forEach { vAlign ->
+                            IconButton(
+                                onClick = { onUpdateVertexStyle { it.copy(verticalAlign = vAlign) } },
+                                modifier = Modifier.testTag("align_v_${vAlign.drawioValue}"),
+                            ) {
+                                Icon(
+                                    imageVector = when (vAlign) {
+                                        VerticalAlignMode.TOP -> Icons.Rounded.VerticalAlignTop
+                                        VerticalAlignMode.MIDDLE -> Icons.Rounded.VerticalAlignCenter
+                                        VerticalAlignMode.BOTTOM -> Icons.Rounded.VerticalAlignBottom
+                                    },
+                                    contentDescription = vAlign.displayName,
+                                    tint = if (s.verticalAlign == vAlign) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    FontDropdownSelector(
+                        selectedFontFamily = s.fontFamily,
+                        onSelectFont = { fc -> onUpdateVertexStyle { it.copy(fontFamily = fc.drawioName) } },
+                        testTag = "vertex_font_dropdown",
+                    )
                     Spacer(Modifier.height(10.dp))
                     ColorSwatchRow(
                         title = "Text Color",
@@ -395,11 +421,11 @@ fun StyleInspectorContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         PixelNumberField("Width", wTxt, Modifier.weight(1f)) {
                             wTxt = it
-                            it.toFloatOrNull()?.takeIf { v -> v >= 16f }?.let { v -> onSetGeometry(null, null, v, null, null) }
+                            it.toFloatOrNull()?.takeIf { v -> v.isFinite() && v > 0f }?.let { v -> onSetGeometry(null, null, v, null, null) }
                         }
                         PixelNumberField("Height", hTxt, Modifier.weight(1f)) {
                             hTxt = it
-                            it.toFloatOrNull()?.takeIf { v -> v >= 16f }?.let { v -> onSetGeometry(null, null, null, v, null) }
+                            it.toFloatOrNull()?.takeIf { v -> v.isFinite() && v > 0f }?.let { v -> onSetGeometry(null, null, null, v, null) }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -690,17 +716,11 @@ private fun ConnectorInspectorBody(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("Font", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(FontChoice.entries) { fc ->
-                        FilterChip(
-                            selected = es.fontFamily.equals(fc.drawioName, ignoreCase = true) ||
-                                (es.fontFamily == "Helvetica" && fc == FontChoice.INTER),
-                            onClick = { onUpdateEdgeStyle { it.copy(fontFamily = fc.drawioName) } },
-                            label = { Text(fc.displayName, maxLines = 1) },
-                        )
-                    }
-                }
+                FontDropdownSelector(
+                    selectedFontFamily = es.fontFamily,
+                    onSelectFont = { fc -> onUpdateEdgeStyle { it.copy(fontFamily = fc.drawioName) } },
+                    testTag = "edge_font_dropdown",
+                )
                 Spacer(Modifier.height(10.dp))
                 ColorSwatchRow(
                     title = "Text Color",
@@ -856,6 +876,71 @@ private fun FormatToggleChip(
 }
 
 @Composable
+private fun FontDropdownSelector(
+    selectedFontFamily: String,
+    onSelectFont: (FontChoice) -> Unit,
+    testTag: String,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedChoice = FontChoice.fromDrawio(selectedFontFamily)
+    val selectedFont = remember(selectedChoice) {
+        FontFamily(Font(ShapeVectorRenderer.fontResId(selectedChoice)))
+    }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = selectedChoice.displayName,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("Font") },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = selectedFont),
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDropDown,
+                    contentDescription = "Select font family",
+                )
+            },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag),
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { expanded = true },
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 320.dp),
+        ) {
+            FontChoice.entries.forEach { fc ->
+                val isSelected = fc == selectedChoice
+                val itemFont = remember(fc) {
+                    FontFamily(Font(ShapeVectorRenderer.fontResId(fc)))
+                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = fc.displayName,
+                            fontFamily = itemFont,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectFont(fc)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PixelNumberField(
     label: String,
     value: String,
@@ -867,6 +952,7 @@ private fun PixelNumberField(
         onValueChange = { s -> if (s.isEmpty() || s == "-" || s.matches(Regex("-?\\d*\\.?\\d*"))) onValueChange(s) },
         label = { Text(label, maxLines = 1) },
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = modifier,
     )

@@ -73,7 +73,7 @@ class SettingsStore(private val context: Context) {
     suspend fun updateDynamicColor(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     suspend fun updateCanvasBg(style: CanvasBgStyle) = context.graphDeskDataStore.edit { it[Keys.CANVAS_BG] = style.name }
     suspend fun updateGridPattern(pattern: GridPattern) = context.graphDeskDataStore.edit { it[Keys.GRID_PATTERN] = pattern.name }
-    suspend fun updateGridSize(size: Float) = context.graphDeskDataStore.edit { it[Keys.GRID_SIZE] = size.coerceIn(4f, 100f) }
+    suspend fun updateGridSize(size: Float) = context.graphDeskDataStore.edit { it[Keys.GRID_SIZE] = size.coerceAtLeast(1f) }
     suspend fun updateSnap(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.SNAP_TO_GRID] = enabled }
     suspend fun updateSmartGuides(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.SMART_GUIDES] = enabled }
     suspend fun updateDefaultCompressed(enabled: Boolean) = context.graphDeskDataStore.edit { it[Keys.DEFAULT_COMPRESSED] = enabled }

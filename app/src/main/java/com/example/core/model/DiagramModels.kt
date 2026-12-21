@@ -16,10 +16,30 @@ enum class StylusTool(val displayName: String) {
 
 enum class FontChoice(val drawioName: String, val displayName: String) {
     INTER("Inter", "Inter"),
-    JAKARTA("Plus Jakarta Sans", "Jakarta"),
-    SANS("Helvetica", "Sans"),
-    SERIF("Georgia", "Serif"),
-    MONO("JetBrains Mono", "Mono");
+    JAKARTA("Plus Jakarta Sans", "Plus Jakarta Sans"),
+    ROBOTO("Roboto", "Roboto"),
+    OPEN_SANS("Open Sans", "Open Sans"),
+    LATO("Lato", "Lato"),
+    MONTSERRAT("Montserrat", "Montserrat"),
+    POPPINS("Poppins", "Poppins"),
+    NUNITO("Nunito", "Nunito"),
+    WORK_SANS("Work Sans", "Work Sans"),
+    DM_SANS("DM Sans", "DM Sans"),
+    SPACE_GROTESK("Space Grotesk", "Space Grotesk"),
+    OUTFIT("Outfit", "Outfit"),
+    OSWALD("Oswald", "Oswald"),
+    RALEWAY("Raleway", "Raleway"),
+    UBUNTU("Ubuntu", "Ubuntu"),
+    MERRIWEATHER("Merriweather", "Merriweather"),
+    PLAYFAIR("Playfair Display", "Playfair Display"),
+    LORA("Lora", "Lora"),
+    LIBRE_BASKERVILLE("Libre Baskerville", "Libre Baskerville"),
+    JETBRAINS_MONO("JetBrains Mono", "JetBrains Mono"),
+    ROBOTO_MONO("Roboto Mono", "Roboto Mono"),
+    FIRA_CODE("Fira Code", "Fira Code"),
+    SOURCE_CODE_PRO("Source Code Pro", "Source Code Pro"),
+    CAVEAT("Caveat", "Caveat"),
+    PACIFICO("Pacifico", "Pacifico");
 
     companion object {
         fun fromDrawio(value: String?): FontChoice {
@@ -28,9 +48,30 @@ enum class FontChoice(val drawioName: String, val displayName: String) {
                 it.drawioName.equals(value, ignoreCase = true) ||
                     it.displayName.equals(value, ignoreCase = true)
             } ?: when {
-                value.contains("mono", true) || value.contains("courier", true) -> MONO
-                value.contains("serif", true) || value.contains("times", true) || value.contains("georgia", true) -> SERIF
+                value.contains("fira", true) -> FIRA_CODE
+                value.contains("source code", true) -> SOURCE_CODE_PRO
+                value.contains("roboto mono", true) -> ROBOTO_MONO
+                value.contains("mono", true) || value.contains("courier", true) -> JETBRAINS_MONO
+                value.contains("playfair", true) -> PLAYFAIR
+                value.contains("baskerville", true) -> LIBRE_BASKERVILLE
+                value.contains("lora", true) -> LORA
+                value.contains("merriweather", true) || value.contains("serif", true) || value.contains("georgia", true) || value.contains("times", true) -> MERRIWEATHER
+                value.contains("caveat", true) -> CAVEAT
+                value.contains("pacifico", true) -> PACIFICO
                 value.contains("jakarta", true) -> JAKARTA
+                value.contains("roboto", true) -> ROBOTO
+                value.contains("open sans", true) -> OPEN_SANS
+                value.contains("lato", true) -> LATO
+                value.contains("montserrat", true) -> MONTSERRAT
+                value.contains("poppins", true) -> POPPINS
+                value.contains("nunito", true) -> NUNITO
+                value.contains("work sans", true) -> WORK_SANS
+                value.contains("dm sans", true) -> DM_SANS
+                value.contains("space grotesk", true) -> SPACE_GROTESK
+                value.contains("outfit", true) -> OUTFIT
+                value.contains("oswald", true) -> OSWALD
+                value.contains("raleway", true) -> RALEWAY
+                value.contains("ubuntu", true) -> UBUNTU
                 else -> INTER
             }
         }
@@ -78,6 +119,17 @@ enum class TextAlignMode(val drawioValue: String, val displayName: String) {
     companion object {
         fun fromDrawio(value: String?): TextAlignMode =
             entries.firstOrNull { it.drawioValue.equals(value, ignoreCase = true) } ?: CENTER
+    }
+}
+
+enum class VerticalAlignMode(val drawioValue: String, val displayName: String) {
+    TOP("top", "Top"),
+    MIDDLE("middle", "Center"),
+    BOTTOM("bottom", "Bottom");
+
+    companion object {
+        fun fromDrawio(value: String?): VerticalAlignMode =
+            entries.firstOrNull { it.drawioValue.equals(value, ignoreCase = true) } ?: MIDDLE
     }
 }
 
@@ -144,6 +196,7 @@ data class CellStyle(
     val underline: Boolean = false,
     val strikethrough: Boolean = false,
     val align: TextAlignMode = TextAlignMode.CENTER,
+    val verticalAlign: VerticalAlignMode = VerticalAlignMode.MIDDLE,
     val isContainer: Boolean = false,
     val imageDataUrl: String? = null,
     val lineP1: PointFData? = null,

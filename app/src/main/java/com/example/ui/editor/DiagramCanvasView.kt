@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.model.AnchorPort
 import com.example.core.model.AppSettings
 import com.example.core.model.CanvasBgStyle
+import com.example.core.model.DiagramCell
 import com.example.core.model.DiagramPage
 import com.example.core.model.EdgeCell
 import com.example.core.model.EditorTool
@@ -58,6 +59,7 @@ import com.example.ui.theme.PortTeal
 import com.example.ui.theme.SelectionBlue
 import com.example.viewmodel.CanvasViewport
 import com.example.viewmodel.SmartGuideLine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -106,6 +108,7 @@ fun DiagramCanvasView(
     onFinishDrag: () -> Unit,
     onCreateConnector: (String?, String?, PointFData, PointFData, PointFData?, PointFData?) -> Unit,
     onReattachEdge: (edgeId: String, isSourceEnd: Boolean, newNodeId: String?, point: PointFData, anchor: PointFData?) -> Unit,
+    onLongPressLockedCell: (DiagramCell) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -188,10 +191,16 @@ fun DiagramCanvasView(
 
                     val visibleIds = curPage.visibleLayerIds()
                     val lockedIds = curPage.lockedLayerIds()
-                    val vertices = curPage.cells.filterIsInstance<VertexCell>()
-                        .filter { it.parentId in visibleIds && it.parentId !in lockedIds && !it.locked }
-                    val edges = curPage.cells.filterIsInstance<EdgeCell>()
-                        .filter { it.parentId in visibleIds && it.parentId !in lockedIds && !it.locked }
+                    val allVisibleVertices = curPage.cells.filterIsInstance<VertexCell>()
+                        .filter { it.parentId in visibleIds }
+                    val allVisibleEdges = curPage.cells.filterIsInstance<EdgeCell>()
+                        .filter { it.parentId in visibleIds }
+                    val vertices = allVisibleVertices
+                        .filter { it.parentId !in lockedIds && !it.locked }
+                    val edges = allVisibleEdges
+                        .filter { it.parentId !in lockedIds && !it.locked }
+                    val lockedOnlyVertices = allVisibleVertices.filter { it.locked }
+                    val lockedOnlyEdges = allVisibleEdges.filter { it.locked }
                     val vertexMap = curPage.cells.filterIsInstance<VertexCell>().associateBy { it.id }
 
                     var dragMode = DragMode.NONE
@@ -400,21 +409,44 @@ fun DiagramCanvasView(
                         }
                     }
 
+                    val hitLockedCell: DiagramCell? = if (dragMode == DragMode.MARQUEE || dragMode == DragMode.PAN || dragMode == DragMode.NONE) {
+                        hitVertex(lockedOnlyVertices, downWorld, edgeHitTolPx / vp0.zoom)
+                            ?: hitEdge(lockedOnlyEdges, vertexMap, downWorld, edgeHitTolPx / vp0.zoom)
+                    } else null
                     var lastMulti = false
+                    var longPressTriggered = false
+                    val downTimeMs = System.currentTimeMillis()
 
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val remainingMs = if (!movedSignificantly && hitLockedCell != null && !longPressTriggered) {
+                            (550L - (System.currentTimeMillis() - downTimeMs)).coerceAtLeast(1L)
+                        } else null
+                        val event = if (remainingMs != null) {
+                            withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                        } else {
+                            awaitPointerEvent()
+                        }
+                        if (event == null) {
+                            if (!movedSignificantly && hitLockedCell != null && !longPressTriggered) {
+                                longPressTriggered = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPressLockedCell(hitLockedCell)
+                                dragMode = DragMode.NONE
+                            }
+                            continue
+                        }
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
 
-                        // Two-finger gesture ALWAYS pans & pinch-zooms up to 10,000% (100f)
+                        // Two-finger gesture ALWAYS pans & pinch-zooms with no zoom limit
                         if (pressed.size >= 2) {
                             lastMulti = true
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = true)
                             val cur = curViewport
-                            val newZoom = (cur.zoom * zoomChange).coerceIn(0.05f, 100f)
+                            val rawZoom = cur.zoom * zoomChange
+                            val newZoom = if (rawZoom.isFinite() && rawZoom > 0f) rawZoom else cur.zoom
                             val ratio = newZoom / cur.zoom
                             val newOx = centroid.x - (centroid.x - cur.offsetX) * ratio + panChange.x
                             val newOy = centroid.y - (centroid.y - cur.offsetY) * ratio + panChange.y
@@ -529,22 +561,22 @@ fun DiagramCanvasView(
                                     val (nx, ny, nw, nh) = when (dragMode) {
                                         DragMode.RESIZE_BR -> Quad(orig.x, orig.y, curWorld.x - orig.x, curWorld.y - orig.y)
                                         DragMode.RESIZE_BL -> Quad(
-                                            min(curWorld.x, orig.x + orig.width - 36f),
+                                            min(curWorld.x, orig.x + orig.width - 0.1f),
                                             orig.y,
-                                            (orig.x + orig.width) - min(curWorld.x, orig.x + orig.width - 36f),
+                                            (orig.x + orig.width) - min(curWorld.x, orig.x + orig.width - 0.1f),
                                             curWorld.y - orig.y,
                                         )
                                         DragMode.RESIZE_TR -> Quad(
                                             orig.x,
-                                            min(curWorld.y, orig.y + orig.height - 28f),
+                                            min(curWorld.y, orig.y + orig.height - 0.1f),
                                             curWorld.x - orig.x,
-                                            (orig.y + orig.height) - min(curWorld.y, orig.y + orig.height - 28f),
+                                            (orig.y + orig.height) - min(curWorld.y, orig.y + orig.height - 0.1f),
                                         )
                                         else -> Quad(
-                                            min(curWorld.x, orig.x + orig.width - 36f),
-                                            min(curWorld.y, orig.y + orig.height - 28f),
-                                            (orig.x + orig.width) - min(curWorld.x, orig.x + orig.width - 36f),
-                                            (orig.y + orig.height) - min(curWorld.y, orig.y + orig.height - 28f),
+                                            min(curWorld.x, orig.x + orig.width - 0.1f),
+                                            min(curWorld.y, orig.y + orig.height - 0.1f),
+                                            (orig.x + orig.width) - min(curWorld.x, orig.x + orig.width - 0.1f),
+                                            (orig.y + orig.height) - min(curWorld.y, orig.y + orig.height - 0.1f),
                                         )
                                     }
                                     onResizeLive(orig.id, nx, ny, nw, nh)
@@ -576,6 +608,7 @@ fun DiagramCanvasView(
 
                     // Pointer released — commit action
                     when {
+                        longPressTriggered -> Unit
                         !movedSignificantly && !lastMulti -> {
                             val now = System.currentTimeMillis()
                             val hitV = hitVertex(vertices, downWorld, edgeHitTolPx / vp0.zoom)
@@ -697,47 +730,53 @@ fun DiagramCanvasView(
     ) {
         val vp = viewport
 
-        // Adaptive grid stride so rendering stays instant from 5% all the way to 10,000%
-        if (settings.gridPattern != GridPattern.NONE) {
-            var worldStep = settings.gridSize.coerceAtLeast(4f)
-            while (worldStep * vp.zoom < 14f) worldStep *= 2f
+        // Adaptive grid stride so rendering stays instant at any zoom level
+        if (settings.gridPattern != GridPattern.NONE && vp.zoom.isFinite() && vp.zoom > 0f) {
+            var worldStep = settings.gridSize.coerceAtLeast(1f)
+            var guardScale = 0
+            while (worldStep * vp.zoom < 14f && guardScale < 64) {
+                worldStep *= 2f
+                guardScale++
+            }
             val step = worldStep * vp.zoom
-            val startX = ((vp.offsetX % step) + step) % step
-            val startY = ((vp.offsetY % step) + step) % step
-            when (settings.gridPattern) {
-                GridPattern.DOTS -> {
-                    val dotR = (1.3f * vp.zoom.coerceAtMost(2.5f)).coerceIn(1f, 2.5f)
-                    var gx = startX
-                    var guardX = 0
-                    while (gx < size.width && guardX < 180) {
+            if (step.isFinite() && step >= 4f) {
+                val startX = ((vp.offsetX % step) + step) % step
+                val startY = ((vp.offsetY % step) + step) % step
+                when (settings.gridPattern) {
+                    GridPattern.DOTS -> {
+                        val dotR = (1.3f * vp.zoom.coerceAtMost(2.5f)).coerceIn(1f, 2.5f)
+                        var gx = startX
+                        var guardX = 0
+                        while (gx < size.width && guardX < 180) {
+                            var gy = startY
+                            var guardY = 0
+                            while (gy < size.height && guardY < 180) {
+                                drawCircle(gridColor, radius = dotR, center = Offset(gx, gy))
+                                gy += step
+                                guardY++
+                            }
+                            gx += step
+                            guardX++
+                        }
+                    }
+                    GridPattern.LINES -> {
+                        var gx = startX
+                        var guardX = 0
+                        while (gx < size.width && guardX < 180) {
+                            drawLine(gridColor.copy(alpha = 0.55f), Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+                            gx += step
+                            guardX++
+                        }
                         var gy = startY
                         var guardY = 0
                         while (gy < size.height && guardY < 180) {
-                            drawCircle(gridColor, radius = dotR, center = Offset(gx, gy))
+                            drawLine(gridColor.copy(alpha = 0.55f), Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
                             gy += step
                             guardY++
                         }
-                        gx += step
-                        guardX++
                     }
+                    GridPattern.NONE -> Unit
                 }
-                GridPattern.LINES -> {
-                    var gx = startX
-                    var guardX = 0
-                    while (gx < size.width && guardX < 180) {
-                        drawLine(gridColor.copy(alpha = 0.55f), Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
-                        gx += step
-                        guardX++
-                    }
-                    var gy = startY
-                    var guardY = 0
-                    while (gy < size.height && guardY < 180) {
-                        drawLine(gridColor.copy(alpha = 0.55f), Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
-                        gy += step
-                        guardY++
-                    }
-                }
-                GridPattern.NONE -> Unit
             }
         }
 

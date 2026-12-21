@@ -129,8 +129,8 @@ object MxFileCodec {
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
             val title = obj.optString("title", "Custom ${i + 1}")
-            val w = obj.optDouble("w", 120.0).toFloat().coerceIn(24f, 480f)
-            val h = obj.optDouble("h", 80.0).toFloat().coerceIn(24f, 480f)
+            val w = obj.optDouble("w", 120.0).toFloat().coerceAtLeast(0.1f)
+            val h = obj.optDouble("h", 80.0).toFloat().coerceAtLeast(0.1f)
             val data = obj.optString("data", "")
             val xml = obj.optString("xml", "").takeIf { it.isNotBlank() }
             val style = when {
@@ -278,9 +278,9 @@ object MxFileCodec {
                             val v = parser.getAttributeValue(i)
                             when (k) {
                                 "grid" -> gridEnabled = v != "0"
-                                "gridSize" -> gridSize = v.toFloatOrNull()?.coerceIn(4f, 80f) ?: 20f
-                                "pageWidth" -> pageWidth = v.toFloatOrNull()?.coerceIn(300f, 4000f) ?: 1100f
-                                "pageHeight" -> pageHeight = v.toFloatOrNull()?.coerceIn(300f, 4000f) ?: 850f
+                                "gridSize" -> gridSize = v.toFloatOrNull()?.coerceAtLeast(1f) ?: 20f
+                                "pageWidth" -> pageWidth = v.toFloatOrNull()?.coerceAtLeast(1f) ?: 1100f
+                                "pageHeight" -> pageHeight = v.toFloatOrNull()?.coerceAtLeast(1f) ?: 850f
                                 "background" -> backgroundHex = if (v.equals("none", true)) null else v
                                 else -> extraModelAttrs[k] = v
                             }
@@ -400,8 +400,8 @@ object MxFileCodec {
                                             value = c.value,
                                             x = c.x,
                                             y = c.y,
-                                            width = c.width.coerceAtLeast(24f),
-                                            height = c.height.coerceAtLeast(20f),
+                                            width = c.width.coerceAtLeast(0.1f),
+                                            height = c.height.coerceAtLeast(0.1f),
                                             rotation = styleMap["rotation"]?.toFloatOrNull() ?: 0f,
                                             style = MxStyleParser.toCellStyle(c.styleRaw),
                                             locked = c.locked,

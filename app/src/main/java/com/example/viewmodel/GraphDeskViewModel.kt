@@ -247,16 +247,17 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateViewport(viewport: CanvasViewport) {
-        // Support zoom all the way from 5% up to 10,000% (100f)
-        _editor.update { it.copy(viewport = viewport.copy(zoom = viewport.zoom.coerceIn(0.05f, 100f))) }
+        val safeZoom = if (viewport.zoom.isFinite() && viewport.zoom > 0f) viewport.zoom else _editor.value.viewport.zoom
+        _editor.update { it.copy(viewport = viewport.copy(zoom = safeZoom)) }
     }
 
     fun fitToScreen(canvasWidthPx: Float, canvasHeightPx: Float) {
         val page = _editor.value.document.activePage
         val bounds = ShapeVectorRenderer.computePageBounds(page, margin = 48f)
-        val zx = canvasWidthPx / bounds.width
-        val zy = canvasHeightPx / bounds.height
-        val zoom = minOf(zx, zy).coerceIn(0.25f, 2.0f)
+        val zx = canvasWidthPx / bounds.width.coerceAtLeast(1f)
+        val zy = canvasHeightPx / bounds.height.coerceAtLeast(1f)
+        val rawZoom = minOf(zx, zy)
+        val zoom = if (rawZoom.isFinite() && rawZoom > 0f) rawZoom else 1f
         val ox = (canvasWidthPx - bounds.width * zoom) / 2f - bounds.left * zoom
         val oy = (canvasHeightPx - bounds.height * zoom) / 2f - bounds.top * zoom
         _editor.update { it.copy(viewport = CanvasViewport(ox, oy, zoom)) }
@@ -382,20 +383,26 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
 
     // ---- Shape & Cell Operations ----
 
-    fun insertShape(shape: ShapeDef, worldCenter: PointFData) {
+    fun insertShape(shape: ShapeDef, worldCenter: PointFData, isDarkCanvas: Boolean = false) {
         val activeLayer = ensureWritableLayer()
         val x = snapValue(worldCenter.x - shape.defaultWidth / 2f)
         val y = snapValue(worldCenter.y - shape.defaultHeight / 2f)
+        val isTextShape = shape.key == "text" || shape.key == "heading"
+        val baseStyle = shape.toCellStyle()
         val cell = VertexCell(
             id = newCellId("v"),
             parentId = activeLayer,
-            // Never insert pre-written text inside newly dropped shapes
-            value = "",
+            // Shapes stay blank except Text / Heading which use "Text" in opposite contrast color
+            value = if (isTextShape) "Text" else "",
             x = x,
             y = y,
             width = shape.defaultWidth,
             height = shape.defaultHeight,
-            style = shape.toCellStyle(),
+            style = if (isTextShape) {
+                baseStyle.copy(fontColor = if (isDarkCanvas) "#FFFFFF" else "#0F172A")
+            } else {
+                baseStyle
+            },
         )
         commitMutation { doc ->
             doc.updatePage(doc.activePageId) { p -> p.copy(cells = p.cells + cell) }
@@ -421,9 +428,9 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         _editor.update { it.copy(selectedCellIds = setOf(cell.id), activeTool = EditorTool.SELECT) }
     }
 
-    fun insertTextAt(worldPos: PointFData) {
+    fun insertTextAt(worldPos: PointFData, isDarkCanvas: Boolean = false) {
         val textDef = ShapeCatalog.findByKey("text") ?: return
-        insertShape(textDef, worldPos)
+        insertShape(textDef, worldPos, isDarkCanvas = isDarkCanvas)
         val newId = _editor.value.selectedCellIds.firstOrNull()
         if (newId != null) openLabelEditor(newId)
     }
@@ -524,8 +531,8 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                             c.copy(
                                 x = x ?: c.x,
                                 y = y ?: c.y,
-                                width = (width ?: c.width).coerceAtLeast(16f),
-                                height = (height ?: c.height).coerceAtLeast(16f),
+                                width = (width ?: c.width).coerceAtLeast(0.1f),
+                                height = (height ?: c.height).coerceAtLeast(0.1f),
                                 rotation = rotation ?: c.rotation,
                             )
                         } else c
@@ -637,8 +644,8 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                         c.copy(
                             x = newX,
                             y = newY,
-                            width = newW.coerceAtLeast(36f),
-                            height = newH.coerceAtLeast(28f),
+                            width = newW.coerceAtLeast(0.1f),
+                            height = newH.coerceAtLeast(0.1f),
                         )
                     } else c
                 }
@@ -663,8 +670,8 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
     fun update1DEndpointsLive(cellId: String, p1: PointFData, p2: PointFData) {
         val minX = minOf(p1.x, p2.x)
         val minY = minOf(p1.y, p2.y)
-        val w = abs(p2.x - p1.x).coerceAtLeast(16f)
-        val h = abs(p2.y - p1.y).coerceAtLeast(16f)
+        val w = abs(p2.x - p1.x).coerceAtLeast(0.1f)
+        val h = abs(p2.y - p1.y).coerceAtLeast(0.1f)
         val updated = _editor.value.document.updatePage(_editor.value.document.activePageId) { page ->
             page.copy(
                 cells = page.cells.map { c ->
@@ -1037,34 +1044,47 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             runCatching {
-                val xml = MxFileCodec.encode(_editor.value.document, compressed = settings.value.defaultCompressed)
-                repository.writeToSafUri(Uri.parse(uriStr), xml.toByteArray(Charsets.UTF_8))
+                val fmt = DiagramFormatCodec.formatFromExtension(rec.sourceExtension)
+                val bytes = DiagramFormatCodec.exportToBytes(
+                    _editor.value.document,
+                    fmt,
+                    compressedXml = settings.value.defaultCompressed,
+                )
+                repository.writeToSafUri(Uri.parse(uriStr), bytes)
                 val updated = repository.saveAutosave(rec, _editor.value.document, settings.value.defaultCompressed)
                 _editor.update { it.copy(record = updated, isDirty = false) }
             }.onSuccess {
-                emitToast("Saved to ${rec.title}")
+                emitToast("Saved to ${rec.title}.${rec.sourceExtension}")
             }.onFailure {
                 emitToast("Save failed. Try Save As to choose a new location.")
             }
         }
     }
 
-    fun saveAsToUri(uri: Uri, compressed: Boolean) {
+    fun saveAsToUri(uri: Uri, compressed: Boolean, formatOverride: DiagramFileFormat? = null) {
         val rec = _editor.value.record ?: return
         viewModelScope.launch {
             runCatching {
+                val fmt = formatOverride ?: DiagramFormatCodec.formatFromExtension(rec.sourceExtension)
+                val bytes = DiagramFormatCodec.exportToBytes(
+                    _editor.value.document,
+                    fmt,
+                    compressedXml = compressed,
+                )
+                repository.writeToSafUri(uri, bytes)
                 val xml = MxFileCodec.encode(_editor.value.document, compressed = compressed)
-                repository.writeToSafUri(uri, xml.toByteArray(Charsets.UTF_8))
                 val updated = rec.copy(
                     safUri = uri.toString(),
+                    sourceExtension = fmt.extension,
                     title = _editor.value.document.title,
                     autosaveXml = xml,
                     modifiedAt = System.currentTimeMillis(),
                 )
                 repository.upsertRecord(updated)
                 _editor.update { it.copy(record = updated, isDirty = false, openSheet = EditorSheet.NONE) }
-            }.onSuccess {
-                emitToast("Saved .drawio file offline")
+                fmt.extension
+            }.onSuccess { ext ->
+                emitToast("Saved .$ext file offline")
             }.onFailure {
                 emitToast("Failed to write file.")
             }
@@ -1136,11 +1156,13 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun shareDrawioXml(compressed: Boolean) {
         viewModelScope.launch {
+            val rec = _editor.value.record
+            val fmt = DiagramFormatCodec.formatFromExtension(rec?.sourceExtension)
             runCatching {
-                val xml = MxFileCodec.encode(_editor.value.document, compressed)
-                val name = "${ExportManager.sanitizeFileName(_editor.value.document.title)}.drawio"
-                ExportManager.shareBytes(getApplication(), name, "application/xml", xml.toByteArray(Charsets.UTF_8))
-            }.onFailure { emitToast("Could not share .drawio file.") }
+                val bytes = DiagramFormatCodec.exportToBytes(_editor.value.document, fmt, compressedXml = compressed)
+                val name = "${ExportManager.sanitizeFileName(_editor.value.document.title)}.${fmt.extension}"
+                ExportManager.shareBytes(getApplication(), name, fmt.mimeType, bytes)
+            }.onFailure { emitToast("Could not share .${fmt.extension} file.") }
         }
     }
 
@@ -1293,7 +1315,8 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
             driveClient.downloadFile(token, file.id)
                 .onSuccess { xml ->
                     runCatching {
-                        val title = file.name.removeSuffix(".drawio").removeSuffix(".xml")
+                        val ext = DiagramFormatCodec.extensionOf(file.name)
+                        val title = DiagramFormatCodec.stripKnownExtension(file.name)
                         val doc = MxFileCodec.decode(xml, fallbackTitle = title)
                         val existing = repository.findByDriveFileId(file.id)
                         val rec = (existing ?: DiagramRecord(
@@ -1301,10 +1324,12 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                             title = title,
                             category = "Drive",
                             autosaveXml = xml,
+                            sourceExtension = ext,
                         )).copy(
                             title = title,
                             driveFileId = file.id,
                             driveModifiedTime = file.modifiedTime,
+                            sourceExtension = ext,
                             syncState = SyncState.SYNCED.name,
                             pageCount = doc.pages.size,
                             nodeCount = doc.pages.sumOf { p -> p.cells.count { it is VertexCell } },
@@ -1369,7 +1394,7 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun snapValue(v: Float): Float {
         if (!settings.value.snapToGrid) return v
-        val gs = settings.value.gridSize.coerceAtLeast(5f)
+        val gs = settings.value.gridSize.coerceAtLeast(1f)
         return round(v / gs) * gs
     }
 

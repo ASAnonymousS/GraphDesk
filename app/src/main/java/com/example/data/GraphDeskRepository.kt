@@ -151,6 +151,7 @@ class GraphDeskRepository(
             ?: throw IllegalStateException("Unable to read selected file.")
         val rawName = queryDisplayName(uri) ?: "Imported Diagram"
         val cleanTitle = DiagramFormatCodec.stripKnownExtension(rawName)
+        val sourceExt = DiagramFormatCodec.extensionOf(rawName)
         val doc = DiagramFormatCodec.importFromBytes(rawName, rawBytes)
         val nodes = doc.pages.sumOf { p -> p.cells.count { it is VertexCell } }
         val record = DiagramRecord(
@@ -158,6 +159,7 @@ class GraphDeskRepository(
             title = cleanTitle,
             category = "Imported",
             safUri = uri.toString(),
+            sourceExtension = sourceExt,
             pageCount = doc.pages.size,
             nodeCount = nodes,
             isTemplate = false,
@@ -182,7 +184,7 @@ class GraphDeskRepository(
         if (items.isEmpty()) {
             throw IllegalArgumentException("No shapes found. Expected a valid draw.io <mxlibrary> XML file.")
         }
-        val name = (queryDisplayName(uri) ?: "Custom Library").removeSuffix(".xml").removeSuffix(".drawio")
+        val name = (queryDisplayName(uri) ?: "Custom Library").removeSuffix(".xml").removeSuffix(".drawio").removeSuffix(".gdesk")
         val rec = CustomLibraryRecord(
             id = newCellId("lib"),
             name = name,

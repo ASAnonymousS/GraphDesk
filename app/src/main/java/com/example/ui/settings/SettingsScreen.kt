@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -33,16 +34,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.model.AppSettings
 import com.example.core.model.CanvasBgStyle
@@ -168,11 +174,27 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Text("Grid Spacing: ${settings.gridSize.toInt()} px", style = MaterialTheme.typography.labelLarge)
-                    Slider(
-                        value = settings.gridSize.coerceIn(4f, 60f),
-                        onValueChange = vm::setGridSize,
-                        valueRange = 4f..60f,
+                    val formattedGrid = if (settings.gridSize % 1f == 0f) settings.gridSize.toInt().toString() else settings.gridSize.toString()
+                    var gridInput by remember(formattedGrid) { mutableStateOf(formattedGrid) }
+                    val gridParsed = gridInput.toFloatOrNull()
+                    val gridInvalid = gridInput.isNotBlank() && (gridParsed == null || !gridParsed.isFinite() || gridParsed < 1f)
+                    OutlinedTextField(
+                        value = gridInput,
+                        onValueChange = { raw ->
+                            if (raw.isEmpty() || raw.matches(Regex("\\d*\\.?\\d*"))) {
+                                gridInput = raw
+                                raw.toFloatOrNull()?.takeIf { it.isFinite() && it >= 1f }?.let { vm.setGridSize(it) }
+                            }
+                        },
+                        label = { Text("Grid Spacing (px, min 1)") },
+                        isError = gridInvalid,
+                        supportingText = if (gridInvalid) {
+                            { Text("Minimum grid spacing is 1 px") }
+                        } else null,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_grid_spacing_input"),
                     )
                     SettingsSwitchRow(
                         title = "Snap shapes to grid",
@@ -191,9 +213,9 @@ fun SettingsScreen(
 
             // Files & Compression
             item {
-                SettingsCard(".drawio Files & Export") {
+                SettingsCard(".gdesk / .drawio Files & Export") {
                     SettingsSwitchRow(
-                        title = "Compress .drawio XML by default",
+                        title = "Compress XML by default",
                         subtitle = "Raw DEFLATE + Base64 (smaller files)",
                         checked = settings.defaultCompressed,
                         onCheckedChange = vm::setDefaultCompressed,
@@ -297,7 +319,7 @@ fun SettingsScreen(
 
             item {
                 Text(
-                    text = "GraphDesk v1.1 • Zoom up to 10,000% • Triple-tap blank canvas to add text.",
+                    text = "GraphDesk v1.1 • Unlimited zoom • Triple-tap blank canvas to add text.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),

@@ -174,7 +174,7 @@ fun ShapeLibraryPanelContent(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(26.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("shape_search_input"),
@@ -291,6 +291,7 @@ fun ShapeLibraryPanelContent(
                 ) {
                     FilledTonalButton(
                         onClick = onOpenMoreShapes,
+                        shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -303,6 +304,7 @@ fun ShapeLibraryPanelContent(
                     }
                     OutlinedButton(
                         onClick = onImportCustomLibrary,
+                        shape = RoundedCornerShape(24.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -328,7 +330,7 @@ private fun AccordionHeader(
     testTag: String,
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (expanded) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()

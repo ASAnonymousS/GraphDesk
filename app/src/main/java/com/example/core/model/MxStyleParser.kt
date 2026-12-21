@@ -28,7 +28,7 @@ object MxStyleParser {
         val knownKeys = setOf(
             "shape", "fillColor", "strokeColor", "strokeWidth", "dashed", "dashPattern",
             "opacity", "rounded", "arcSize", "shadow", "fontColor", "fontSize", "fontStyle",
-            "fontFamily", "align", "swimlane", "container", "image", "ellipse", "rhombus",
+            "fontFamily", "align", "verticalAlign", "swimlane", "container", "image", "ellipse", "rhombus",
             "triangle", "text", "hexagon", "cloud", "actor", "note", "callout", "document",
             "cylinder", "mxgraph.flowchart.decision", "mxgraph.flowchart.terminator",
             "gdP1", "gdP2", "gdApex", "locked",
@@ -67,6 +67,7 @@ object MxStyleParser {
         val underline = (fontStyleInt and 4) != 0
         val strikethrough = (fontStyleInt and 8) != 0
         val align = TextAlignMode.fromDrawio(map["align"])
+        val verticalAlign = VerticalAlignMode.fromDrawio(map["verticalAlign"])
         val isContainer = map["container"] == "1" || map.containsKey("swimlane") || shapeKey == "swimlane" || shapeKey == "group_box"
         val imageUrl = map["image"]
         val lineP1 = parsePoint(map["gdP1"])
@@ -93,6 +94,7 @@ object MxStyleParser {
             underline = underline,
             strikethrough = strikethrough,
             align = align,
+            verticalAlign = verticalAlign,
             isContainer = isContainer,
             imageDataUrl = imageUrl,
             lineP1 = lineP1,
@@ -273,6 +275,7 @@ object MxStyleParser {
             (if (style.strikethrough) 8 else 0)
         if (fontStyle != 0) parts["fontStyle"] = fontStyle.toString()
         parts["align"] = style.align.drawioValue
+        parts["verticalAlign"] = style.verticalAlign.drawioValue
         style.imageDataUrl?.let { parts["image"] = it }
         style.lineP1?.let { parts["gdP1"] = "${formatFloat(it.x)},${formatFloat(it.y)}" }
         style.lineP2?.let { parts["gdP2"] = "${formatFloat(it.x)},${formatFloat(it.y)}" }

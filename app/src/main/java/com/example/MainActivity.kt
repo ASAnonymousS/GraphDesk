@@ -27,8 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.model.DiagramFileFormat
+import com.example.core.model.DiagramFormatCodec
 import com.example.core.model.ThemeMode
 import com.example.core.shapes.ExportManager
+import com.example.core.shapes.ShapeVectorRenderer
 import com.example.ui.editor.ConnectDriveDialog
 import com.example.ui.editor.EditorScreen
 import com.example.ui.hub.WorkspaceHubScreen
@@ -44,6 +46,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ShapeVectorRenderer.init(applicationContext)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
 
@@ -101,6 +104,7 @@ class MainActivity : ComponentActivity() {
 
             // Pending export options for SAF CreateDocument callbacks
             var pendingSaveCompressed by remember { mutableStateOf(false) }
+            var pendingSaveFormat by remember { mutableStateOf(DiagramFileFormat.GDESK) }
             var pendingPngScale by remember { mutableIntStateOf(2) }
             var pendingPngTransparent by remember { mutableStateOf(false) }
             var pendingSvgIncludeBg by remember { mutableStateOf(true) }
@@ -120,9 +124,9 @@ class MainActivity : ComponentActivity() {
             }
 
             val saveDrawioLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.CreateDocument("application/xml"),
+                contract = ActivityResultContracts.CreateDocument("*/*"),
             ) { uri ->
-                if (uri != null) viewModel.saveAsToUri(uri, pendingSaveCompressed)
+                if (uri != null) viewModel.saveAsToUri(uri, pendingSaveCompressed, pendingSaveFormat)
             }
 
             val exportPngLauncher = rememberLauncherForActivityResult(
@@ -203,10 +207,13 @@ class MainActivity : ComponentActivity() {
                             vm = viewModel,
                             onBack = { viewModel.navigateTo(AppScreen.HUB) },
                             onOpenSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
+                            onConnectDrive = { launchGoogleAccountPicker() },
                             onRequestSaveAs = { compressed ->
+                                val fmt = DiagramFormatCodec.formatFromExtension(editorState.record?.sourceExtension)
+                                pendingSaveFormat = fmt
                                 pendingSaveCompressed = compressed
                                 val base = ExportManager.sanitizeFileName(editorState.document.title)
-                                saveDrawioLauncher.launch("$base.drawio")
+                                saveDrawioLauncher.launch("$base.${fmt.extension}")
                             },
                             onRequestExportPng = { scale, tr ->
                                 pendingPngScale = scale
@@ -253,7 +260,6 @@ class MainActivity : ComponentActivity() {
                                 viewModel.showDriveConnectDialog(false)
                                 launchGoogleAccountPicker()
                             },
-                            onConnectToken = { token -> viewModel.connectDriveWithToken(token) },
                             onDisconnect = {
                                 viewModel.disconnectDrive()
                                 viewModel.showDriveConnectDialog(false)

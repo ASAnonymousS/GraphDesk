@@ -28,6 +28,7 @@ enum class DiagramFileFormat(
     val extension: String,
     val mimeType: String,
 ) {
+    GDESK("gdesk", "GraphDesk (.gdesk)", "gdesk", "application/x-graphdesk"),
     DRAWIO("drawio", "draw.io (.drawio)", "drawio", "application/xml"),
     XML("xml", "XML (.xml)", "xml", "application/xml"),
     SVG("svg", "SVG Vector (.svg)", "svg", "image/svg+xml"),
@@ -51,7 +52,7 @@ enum class DiagramFileFormat(
 
     companion object {
         val supportedImportExtensions = setOf(
-            "drawio", "xml", "excalidraw", "tldraw", "tldr", "vsdx", "puml",
+            "gdesk", "drawio", "xml", "excalidraw", "tldraw", "tldr", "vsdx", "puml",
             "mnd", "mmd", "md", "rtb", "laf", "graphml", "dia", "odg",
             "svg", "ep", "epz", "d2", "dot", "graffle", "eddx", "sdr",
         )
@@ -59,6 +60,22 @@ enum class DiagramFileFormat(
 }
 
 object DiagramFormatCodec {
+
+    fun extensionOf(fileName: String?): String {
+        val raw = fileName?.substringAfterLast('.', "")?.lowercase()?.trim().orEmpty()
+        return if (raw in DiagramFileFormat.supportedImportExtensions) raw else "gdesk"
+    }
+
+    fun formatFromExtension(ext: String?): DiagramFileFormat {
+        val clean = ext?.trim()?.trimStart('.')?.lowercase().orEmpty()
+        return when (clean) {
+            "tldr", "tldraw" -> DiagramFileFormat.TLDRAW
+            "mmd", "mnd", "md" -> DiagramFileFormat.MERMAID
+            else -> DiagramFileFormat.entries.firstOrNull {
+                it.extension.equals(clean, ignoreCase = true) || it.id.equals(clean, ignoreCase = true)
+            } ?: DiagramFileFormat.GDESK
+        }
+    }
 
     fun stripKnownExtension(fileName: String): String {
         val lower = fileName.lowercase()
@@ -78,7 +95,7 @@ object DiagramFormatCodec {
     ): ByteArray {
         val page = document.activePage
         return when (format) {
-            DiagramFileFormat.DRAWIO, DiagramFileFormat.XML ->
+            DiagramFileFormat.GDESK, DiagramFileFormat.DRAWIO, DiagramFileFormat.XML ->
                 MxFileCodec.encode(document, compressed = compressedXml).toByteArray(StandardCharsets.UTF_8)
             DiagramFileFormat.SVG ->
                 SvgExporter.exportPage(page, includeBackground = includeSvgBg).toByteArray(StandardCharsets.UTF_8)
@@ -176,8 +193,8 @@ object DiagramFormatCodec {
 
     private fun parseTextFormat(ext: String, text: String, title: String): MxDocument {
         val trimmed = text.trimStart()
-        // Native draw.io XML / embedded mxfile
-        if (ext == "drawio" || ext == "xml" || trimmed.startsWith("<mxfile") || trimmed.startsWith("<mxGraphModel")) {
+        // Native GraphDesk (.gdesk) / draw.io XML / embedded mxfile
+        if (ext == "gdesk" || ext == "drawio" || ext == "xml" || trimmed.startsWith("<mxfile") || trimmed.startsWith("<mxGraphModel")) {
             return runCatching { MxFileCodec.decode(text, fallbackTitle = title) }
                 .getOrElse { parseGenericXml(text, title) }
         }
@@ -307,8 +324,8 @@ object DiagramFormatCodec {
             val type = el.optString("type", "rectangle")
             val x = el.optDouble("x", 80.0).toFloat()
             val y = el.optDouble("y", 80.0).toFloat()
-            val w = el.optDouble("width", 120.0).toFloat().coerceAtLeast(24f)
-            val h = el.optDouble("height", 60.0).toFloat().coerceAtLeast(20f)
+            val w = el.optDouble("width", 120.0).toFloat().coerceAtLeast(0.1f)
+            val h = el.optDouble("height", 60.0).toFloat().coerceAtLeast(0.1f)
             val stroke = el.optString("strokeColor", "#475569").takeIf { it != "transparent" } ?: "none"
             val fill = el.optString("backgroundColor", "#DAE8FC").let { if (it == "transparent") "none" else it }
             val text = el.optString("text", "")
@@ -391,8 +408,8 @@ object DiagramFormatCodec {
                     value = props.optString("text", ""),
                     x = rec.optDouble("x", 100.0).toFloat(),
                     y = rec.optDouble("y", 100.0).toFloat(),
-                    width = props.optDouble("w", 140.0).toFloat().coerceAtLeast(36f),
-                    height = props.optDouble("h", 72.0).toFloat().coerceAtLeast(28f),
+                    width = props.optDouble("w", 140.0).toFloat().coerceAtLeast(0.1f),
+                    height = props.optDouble("h", 72.0).toFloat().coerceAtLeast(0.1f),
                     style = CellStyle(shapeKey = shapeKey),
                 )
             )
@@ -783,7 +800,7 @@ object DiagramFormatCodec {
                         val fill = parser.getAttributeValue(null, "fill") ?: "#DAE8FC"
                         val stroke = parser.getAttributeValue(null, "stroke") ?: "#6C8EBF"
                         if (w < 900f || h < 700f) {
-                            cells.add(VertexCell(id = newCellId("svg"), x = x, y = y, width = w.coerceAtLeast(24f), height = h.coerceAtLeast(20f), style = CellStyle(shapeKey = "rect", fillColor = fill, strokeColor = stroke)))
+                            cells.add(VertexCell(id = newCellId("svg"), x = x, y = y, width = w.coerceAtLeast(0.1f), height = h.coerceAtLeast(0.1f), style = CellStyle(shapeKey = "rect", fillColor = fill, strokeColor = stroke)))
                         }
                     }
                     "ellipse", "circle" -> {
@@ -819,7 +836,7 @@ object DiagramFormatCodec {
                         ?: parser.getAttributeValue(null, "label")
                         ?: parser.getAttributeValue(null, "name")
                         ?: ""
-                    cells.add(VertexCell(id = newCellId("imp"), value = label, x = x, y = y, width = w.coerceAtLeast(32f), height = h.coerceAtLeast(24f)))
+                    cells.add(VertexCell(id = newCellId("imp"), value = label, x = x, y = y, width = w.coerceAtLeast(0.1f), height = h.coerceAtLeast(0.1f)))
                 }
             }
             ev = parser.next()

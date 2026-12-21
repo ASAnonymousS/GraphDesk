@@ -28,6 +28,7 @@ data class DiagramRecord(
     val category: String = "Diagram",
     val folderId: String? = null,
     val safUri: String? = null,
+    val sourceExtension: String = "gdesk",
     val driveFileId: String? = null,
     val driveModifiedTime: String? = null,
     val syncState: String = "LOCAL_ONLY",
@@ -107,7 +108,7 @@ interface CustomLibraryDao {
 
 @Database(
     entities = [DiagramRecord::class, CustomLibraryRecord::class, FolderRecord::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class GraphDeskDatabase : RoomDatabase() {
@@ -134,6 +135,12 @@ abstract class GraphDeskDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE diagram_records ADD COLUMN sourceExtension TEXT NOT NULL DEFAULT 'gdesk'")
+            }
+        }
+
         fun getInstance(context: Context): GraphDeskDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -141,7 +148,7 @@ abstract class GraphDeskDatabase : RoomDatabase() {
                     GraphDeskDatabase::class.java,
                     "graphdesk_offline.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -48,7 +48,7 @@ class GoogleDriveClient {
     suspend fun listDrawioFiles(accessToken: String): Result<List<DriveDiagramFile>> = withContext(Dispatchers.IO) {
         runCatching {
             val query = URLEncoder.encode(
-                "trashed = false and (name contains '.drawio' or name contains '.xml' or mimeType = 'application/vnd.jgraph.mxfile')",
+                "trashed = false and (name contains '.gdesk' or name contains '.drawio' or name contains '.xml' or mimeType = 'application/vnd.jgraph.mxfile')",
                 Charsets.UTF_8.name()
             )
             val url = "https://www.googleapis.com/drive/v3/files?q=$query&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime%20desc&pageSize=50"
@@ -100,7 +100,7 @@ class GoogleDriveClient {
         xmlContent: String,
     ): Result<DriveDiagramFile> = withContext(Dispatchers.IO) {
         runCatching {
-            val safeName = if (fileName.endsWith(".drawio") || fileName.endsWith(".xml")) fileName else "$fileName.drawio"
+            val safeName = if (fileName.endsWith(".gdesk") || fileName.endsWith(".drawio") || fileName.endsWith(".xml")) fileName else "$fileName.gdesk"
             val request = if (existingFileId.isNullOrBlank()) {
                 val metadata = JSONObject()
                     .put("name", safeName)

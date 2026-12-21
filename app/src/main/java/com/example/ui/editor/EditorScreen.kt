@@ -2,6 +2,7 @@ package com.example.ui.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -38,25 +39,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FitScreen
-import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.SaveAs
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Timeline
@@ -96,6 +88,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.AppSettings
+import com.example.core.model.CanvasBgStyle
+import com.example.core.model.DiagramCell
 import com.example.core.model.DiagramFileFormat
 import com.example.core.model.EdgeCell
 import com.example.core.model.EditorTool
@@ -122,6 +116,7 @@ fun EditorScreen(
     vm: GraphDeskViewModel,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
+    onConnectDrive: () -> Unit = {},
     onRequestSaveAs: (compressed: Boolean) -> Unit,
     onRequestExportPng: (scale: Int, transparent: Boolean) -> Unit,
     onRequestExportSvg: (includeBg: Boolean) -> Unit,
@@ -131,6 +126,9 @@ fun EditorScreen(
 ) {
     var lastBackRevealTime by remember { mutableLongStateOf(0L) }
     var showGridStyleDialog by remember { mutableStateOf(false) }
+    var unlockCandidate by remember { mutableStateOf<DiagramCell?>(null) }
+    val isDarkCanvas = isDark && settings.canvasBgStyle != CanvasBgStyle.PAPER
+    val sourceExt = (state.record?.sourceExtension ?: "gdesk").trim().trimStart('.').ifBlank { "gdesk" }
 
     // Auto-hide top name bar and bottom pages bar after 5 seconds
     LaunchedEffect(state.isFullscreen) {
@@ -193,7 +191,6 @@ fun EditorScreen(
             if (compact) {
                 DropdownMenuItem(
                     text = { Text("Shapes Library") },
-                    leadingIcon = { Icon(Icons.Outlined.ViewSidebar, null) },
                     onClick = {
                         menuExpanded = false
                         vm.setOpenSheet(EditorSheet.SHAPES)
@@ -201,7 +198,6 @@ fun EditorScreen(
                 )
                 DropdownMenuItem(
                     text = { Text("Layers") },
-                    leadingIcon = { Icon(Icons.Outlined.Layers, null) },
                     onClick = {
                         menuExpanded = false
                         vm.setOpenSheet(EditorSheet.LAYERS)
@@ -211,40 +207,47 @@ fun EditorScreen(
             }
             DropdownMenuItem(
                 text = { Text("Save") },
-                leadingIcon = { Icon(Icons.Outlined.Save, null) },
                 onClick = {
                     menuExpanded = false
-                    vm.saveToLinkedUri { vm.setOpenSheet(EditorSheet.SAVE_AS) }
+                    vm.saveToLinkedUri { onRequestSaveAs(settings.defaultCompressed) }
                 },
             )
             DropdownMenuItem(
-                text = { Text("Save As (.drawio)…") },
-                leadingIcon = { Icon(Icons.Outlined.SaveAs, null) },
+                text = { Text("Save As (.$sourceExt)…") },
                 onClick = {
                     menuExpanded = false
                     vm.setOpenSheet(EditorSheet.SAVE_AS)
                 },
             )
             DropdownMenuItem(
-                text = { Text("Export PNG / SVG / PDF") },
-                leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                text = { Text("Export") },
                 onClick = {
                     menuExpanded = false
                     vm.setOpenSheet(EditorSheet.EXPORT)
                 },
             )
             DropdownMenuItem(
-                text = { Text(if (settings.driveConnected) "Sync to Google Drive" else "Link Google Account") },
-                leadingIcon = { Icon(Icons.Outlined.CloudUpload, null) },
+                text = {
+                    Text(
+                        when {
+                            settings.driveConnected && settings.driveAccessToken.isNotBlank() -> "Sync to Google Drive"
+                            settings.driveConnected -> "Switch Google Account"
+                            else -> "Link Google Account"
+                        }
+                    )
+                },
                 onClick = {
                     menuExpanded = false
-                    vm.syncCurrentToDrive()
+                    if (settings.driveConnected && settings.driveAccessToken.isNotBlank()) {
+                        vm.syncCurrentToDrive()
+                    } else {
+                        onConnectDrive()
+                    }
                 },
             )
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text(if (settings.stylusModeEnabled) "Disable S-Pen Mode" else "Enable S-Pen Mode") },
-                leadingIcon = { Icon(Icons.Rounded.Draw, null) },
                 onClick = {
                     menuExpanded = false
                     vm.setStylusModeEnabled(!settings.stylusModeEnabled)
@@ -252,7 +255,6 @@ fun EditorScreen(
             )
             DropdownMenuItem(
                 text = { Text("Fit to Screen") },
-                leadingIcon = { Icon(Icons.Outlined.FitScreen, null) },
                 onClick = {
                     menuExpanded = false
                     vm.fitToScreen(canvasWidthPx, canvasHeightPx)
@@ -260,7 +262,6 @@ fun EditorScreen(
             )
             DropdownMenuItem(
                 text = { Text("Grid Style (${settings.gridPattern.displayName})…") },
-                leadingIcon = { Icon(Icons.Outlined.GridOn, null) },
                 onClick = {
                     menuExpanded = false
                     showGridStyleDialog = true
@@ -268,7 +269,6 @@ fun EditorScreen(
             )
             DropdownMenuItem(
                 text = { Text("View .drawio XML") },
-                leadingIcon = { Icon(Icons.Outlined.Code, null) },
                 onClick = {
                     menuExpanded = false
                     vm.setOpenSheet(EditorSheet.XML_SOURCE)
@@ -276,7 +276,6 @@ fun EditorScreen(
             )
             DropdownMenuItem(
                 text = { Text("Settings") },
-                leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                 onClick = {
                     menuExpanded = false
                     onOpenSettings()
@@ -351,7 +350,7 @@ fun EditorScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${(state.viewport.zoom * 100).toInt()}% • ${page.name}",
+                                    text = page.name,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -419,7 +418,7 @@ fun EditorScreen(
                     onSelectMultiple = vm::setSelection,
                     onEditLabel = vm::openLabelEditor,
                     onEditTableCell = vm::openTableCellEditor,
-                    onInsertTextAt = vm::insertTextAt,
+                    onInsertTextAt = { pt -> vm.insertTextAt(pt, isDarkCanvas = isDarkCanvas) },
                     onBeginDrag = vm::beginDragSnapshot,
                     onMoveLive = { dx, dy -> vm.moveSelectedLive(dx, dy, computeGuides = true) },
                     onResizeLive = vm::resizeVertexLive,
@@ -433,6 +432,7 @@ fun EditorScreen(
                         vm.addConnector(sId, tId, sp, tp, exitA, entryA)
                     },
                     onReattachEdge = vm::reattachEdgeEndpoint,
+                    onLongPressLockedCell = { cell -> unlockCandidate = cell },
                     modifier = Modifier
                         .fillMaxSize()
                         .onSizeChanged {
@@ -449,7 +449,7 @@ fun EditorScreen(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxHeight()
-                        .then(if (state.isFullscreen) Modifier.statusBarsPadding().padding(top = 64.dp) else Modifier),
+                        .then(if (state.isFullscreen) Modifier.statusBarsPadding() else Modifier),
                 ) {
                     Row(modifier = Modifier.fillMaxHeight()) {
                         Surface(
@@ -464,7 +464,7 @@ fun EditorScreen(
                                 customLibraries = customLibraries,
                                 whiteBackground = settings.shapeLibraryWhiteBg,
                                 isDark = isDark,
-                                onInsertShape = { def -> vm.insertShape(def, viewportCenterWorld()) },
+                                onInsertShape = { def -> vm.insertShape(def, viewportCenterWorld(), isDarkCanvas = isDarkCanvas) },
                                 onInsertCustomItem = { item -> vm.insertCustomLibraryItem(item, viewportCenterWorld()) },
                                 onOpenMoreShapes = { vm.setOpenSheet(EditorSheet.MORE_SHAPES) },
                                 onImportCustomLibrary = onRequestImportLibrary,
@@ -534,12 +534,19 @@ fun EditorScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (state.isFullscreen) {
+                        val sidebarButtonStartDp by animateDpAsState(
+                            targetValue = if (isExpanded && state.showLeftSidebar) (leftSidebarWidthDp + 14f).dp else 0.dp,
+                            label = "sidebar_toggle_slide",
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(start = sidebarButtonStartDp),
+                            ) {
                                 TranslucentCircleButton(
                                     icon = Icons.Outlined.ViewSidebar,
                                     contentDescription = if (state.showLeftSidebar) "Hide shape library" else "Show shape library",
@@ -811,7 +818,7 @@ fun EditorScreen(
             whiteBackground = settings.shapeLibraryWhiteBg,
             isDark = isDark,
             onInsertShape = { def ->
-                vm.insertShape(def, viewportCenterWorld())
+                vm.insertShape(def, viewportCenterWorld(), isDarkCanvas = isDarkCanvas)
                 vm.setOpenSheet(EditorSheet.NONE)
             },
             onInsertCustomItem = { item ->
@@ -877,11 +884,19 @@ fun EditorScreen(
         )
         EditorSheet.SAVE_AS -> SaveAsSheet(
             title = state.document.title,
+            sourceExtension = sourceExt,
             defaultCompressed = settings.defaultCompressed,
             driveConnected = settings.driveConnected,
             onSaveLocal = onRequestSaveAs,
             onShareXml = { comp -> vm.shareDrawioXml(comp) },
-            onSaveDrive = { vm.syncCurrentToDrive() },
+            onSaveDrive = {
+                if (settings.driveConnected && settings.driveAccessToken.isNotBlank()) {
+                    vm.syncCurrentToDrive()
+                } else {
+                    vm.setOpenSheet(EditorSheet.NONE)
+                    onConnectDrive()
+                }
+            },
             onDismiss = { vm.setOpenSheet(EditorSheet.NONE) },
         )
         EditorSheet.XML_SOURCE -> XmlSourceDialog(
@@ -978,6 +993,32 @@ fun EditorScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showGridStyleDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    unlockCandidate?.let { lockedCell ->
+        AlertDialog(
+            onDismissRequest = { unlockCandidate = null },
+            title = { Text("Unlock Object?") },
+            text = {
+                val labelPreview = lockedCell.value.takeIf { it.isNotBlank() }?.let { " (“$it”)" } ?: ""
+                Text("This object$labelPreview is locked. Unlock it to move, resize, or edit it?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.unlockCell(lockedCell.id)
+                        vm.selectSingle(lockedCell.id)
+                        unlockCandidate = null
+                    },
+                    modifier = Modifier.testTag("confirm_unlock_cell_button"),
+                ) {
+                    Text("Unlock")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { unlockCandidate = null }) { Text("Cancel") }
             },
         )
     }

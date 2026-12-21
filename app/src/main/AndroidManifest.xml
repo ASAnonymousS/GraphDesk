@@ -23,16 +23,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Allow opening .drawio and .xml files directly from Android file managers -->
+            <!-- Allow opening .gdesk, .drawio, and .xml files directly from Android file managers -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
+                <data android:mimeType="application/x-graphdesk" />
                 <data android:mimeType="text/xml" />
                 <data android:mimeType="application/xml" />
                 <data android:mimeType="application/vnd.jgraph.mxfile" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.gdesk" />
+                <data android:pathPattern=".*\\..*\\.gdesk" />
             </intent-filter>
         </activity>
 

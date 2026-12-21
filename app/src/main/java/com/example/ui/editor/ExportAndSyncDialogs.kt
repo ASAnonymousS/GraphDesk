@@ -225,6 +225,7 @@ fun ExportSheet(
 @Composable
 fun SaveAsSheet(
     title: String,
+    sourceExtension: String = "gdesk",
     defaultCompressed: Boolean,
     driveConnected: Boolean,
     onSaveLocal: (compressed: Boolean) -> Unit,
@@ -234,6 +235,7 @@ fun SaveAsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var compressed by remember { mutableStateOf(defaultCompressed) }
+    val cleanExt = sourceExtension.trim().trimStart('.').ifBlank { "gdesk" }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -244,26 +246,28 @@ fun SaveAsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Save “$title”", style = MaterialTheme.typography.titleLarge)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Compress XML (draw.io standard)", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        if (compressed) "Raw DEFLATE + Base64 for smaller files" else "Plain readable <mxGraphModel> XML",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (cleanExt in setOf("gdesk", "drawio", "xml")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Compress XML", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (compressed) "Raw DEFLATE + Base64 for smaller files" else "Plain readable <mxGraphModel> XML",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = compressed, onCheckedChange = { compressed = it })
                 }
-                Switch(checked = compressed, onCheckedChange = { compressed = it })
             }
             Button(
                 onClick = { onSaveLocal(compressed) },
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_drawio_local_button"),
             ) {
-                Text("Save .drawio to Device")
+                Text("Save .$cleanExt to Device")
             }
             OutlinedButton(
                 onClick = { onShareXml(compressed) },
@@ -271,7 +275,7 @@ fun SaveAsSheet(
             ) {
                 Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Share .drawio File")
+                Text("Share .$cleanExt File")
             }
             FilledTonalButton(
                 onClick = onSaveDrive,
@@ -279,7 +283,7 @@ fun SaveAsSheet(
             ) {
                 Icon(Icons.Outlined.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (driveConnected) "Sync to Google Drive" else "Connect Google Drive (Optional)")
+                Text(if (driveConnected) "Sync to Google Drive" else "Link Google Account")
             }
         }
     }
@@ -334,12 +338,9 @@ fun ConnectDriveDialog(
     driveState: DriveUiState,
     linkedEmail: String = "",
     onLaunchAccountPicker: () -> Unit,
-    onConnectToken: (String) -> Unit = {},
     onDisconnect: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    var accessToken by remember { mutableStateOf("") }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -350,7 +351,7 @@ fun ConnectDriveDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
                 Text(
-                    text = "GraphDesk works 100% offline. Pick a Google account from your device, or enter an optional OAuth access token to sync files directly with Google Drive.",
+                    text = "GraphDesk works 100% offline. Choose a Google account installed on your device to link for Google Drive backup and sync.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -373,25 +374,6 @@ fun ConnectDriveDialog(
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drive_connect_confirm_button"),
                 ) {
                     Text("Choose Google Account")
-                }
-                HorizontalDivider()
-                Text(
-                    text = "Optional: OAuth Access Token",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                OutlinedTextField(
-                    value = accessToken,
-                    onValueChange = { accessToken = it },
-                    label = { Text("Paste Drive OAuth token") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("drive_token_input"),
-                )
-                FilledTonalButton(
-                    onClick = { onConnectToken(accessToken) },
-                    enabled = !driveState.isLoading && accessToken.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drive_token_connect_button"),
-                ) {
-                    Text(if (driveState.isLoading) "Connecting…" else "Connect with Token")
                 }
                 driveState.error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
