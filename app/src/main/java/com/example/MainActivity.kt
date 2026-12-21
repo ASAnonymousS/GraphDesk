@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.model.DiagramFileFormat
 import com.example.core.model.ThemeMode
 import com.example.core.shapes.ExportManager
 import com.example.ui.editor.ConnectDriveDialog
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
             var pendingPngTransparent by remember { mutableStateOf(false) }
             var pendingSvgIncludeBg by remember { mutableStateOf(true) }
             var pendingPdfAllPages by remember { mutableStateOf(true) }
+            var pendingExportFormat by remember { mutableStateOf(DiagramFileFormat.EXCALIDRAW) }
 
             val openDrawioLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument(),
@@ -139,6 +141,14 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.CreateDocument("application/pdf"),
             ) { uri ->
                 if (uri != null) viewModel.exportPdfToUri(uri, pendingPdfAllPages)
+            }
+
+            val exportFormatLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("*/*"),
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.exportFormatToUri(uri, pendingExportFormat, pendingSaveCompressed, pendingSvgIncludeBg)
+                }
             }
 
             GraphDeskTheme(
@@ -181,7 +191,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 viewModel.setThemeMode(next)
                             },
-                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
+                            onConnectDrive = { launchGoogleAccountPicker() },
                             onRefreshDrive = { viewModel.refreshDriveFiles() },
                             onOpenDriveFile = viewModel::openFromDrive,
                         )
@@ -214,6 +224,11 @@ class MainActivity : ComponentActivity() {
                                 val base = ExportManager.sanitizeFileName(editorState.document.title)
                                 exportPdfLauncher.launch("$base.pdf")
                             },
+                            onRequestExportFormat = { fmt ->
+                                pendingExportFormat = fmt
+                                val base = ExportManager.sanitizeFileName(editorState.document.title)
+                                exportFormatLauncher.launch("$base.${fmt.extension}")
+                            },
                             onRequestImportLibrary = {
                                 importLibraryLauncher.launch(arrayOf("*/*"))
                             },
@@ -226,7 +241,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel.navigateTo(if (editorState.record != null) AppScreen.EDITOR else AppScreen.HUB)
                             },
                             onImportLibrary = { importLibraryLauncher.launch(arrayOf("*/*")) },
-                            onConnectDrive = { viewModel.showDriveConnectDialog(true) },
+                            onConnectDrive = { launchGoogleAccountPicker() },
                         )
                     }
 
@@ -234,11 +249,11 @@ class MainActivity : ComponentActivity() {
                         ConnectDriveDialog(
                             driveState = driveState,
                             linkedEmail = settings.driveAccountEmail,
-                            onSelectAccount = { email -> viewModel.connectDriveWithAccount(email) },
                             onLaunchAccountPicker = {
                                 viewModel.showDriveConnectDialog(false)
                                 launchGoogleAccountPicker()
                             },
+                            onConnectToken = { token -> viewModel.connectDriveWithToken(token) },
                             onDisconnect = {
                                 viewModel.disconnectDrive()
                                 viewModel.showDriveConnectDialog(false)

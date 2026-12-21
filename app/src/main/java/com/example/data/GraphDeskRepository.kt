@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.core.model.DiagramFormatCodec
 import com.example.core.model.DiagramPage
 import com.example.core.model.MxDocument
 import com.example.core.model.MxFileCodec
@@ -48,8 +49,6 @@ class GraphDeskRepository(
             )
         }
     }
-
-    suspend fun getRecord(id: String): DiagramRecord? = diagramDao.getById(id)
 
     suspend fun createBlankDiagram(title: String = "Untitled Diagram"): Pair<DiagramRecord, MxDocument> {
         val doc = MxDocument(
@@ -97,10 +96,10 @@ class GraphDeskRepository(
     ): DiagramRecord = withContext(Dispatchers.IO) {
         val xml = MxFileCodec.encode(document, compressed = compressed)
         val nodes = document.pages.sumOf { p -> p.cells.count { it is VertexCell } }
-        val nextSync = when {
-            markPendingDrive && record.driveFileId != null -> SyncState.PENDING_UPLOAD.name
-            record.driveFileId != null -> SyncState.PENDING_UPLOAD.name
-            else -> record.syncState
+        val nextSync = if (markPendingDrive && record.driveFileId != null) {
+            SyncState.PENDING_UPLOAD.name
+        } else {
+            record.syncState
         }
         val updated = record.copy(
             title = document.title,
@@ -148,15 +147,11 @@ class GraphDeskRepository(
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             context.contentResolver.takePersistableUriPermission(uri, flags)
         }
-        val rawXml = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Unable to read selected file.")
         val rawName = queryDisplayName(uri) ?: "Imported Diagram"
-        val cleanTitle = rawName
-            .removeSuffix(".drawio")
-            .removeSuffix(".xml")
-            .trim()
-            .ifEmpty { "Imported Diagram" }
-        val doc = MxFileCodec.decode(rawXml, fallbackTitle = cleanTitle)
+        val cleanTitle = DiagramFormatCodec.stripKnownExtension(rawName)
+        val doc = DiagramFormatCodec.importFromBytes(rawName, rawBytes)
         val nodes = doc.pages.sumOf { p -> p.cells.count { it is VertexCell } }
         val record = DiagramRecord(
             id = newCellId("doc"),

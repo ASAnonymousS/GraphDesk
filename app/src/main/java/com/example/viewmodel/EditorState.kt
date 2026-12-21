@@ -43,13 +43,6 @@ data class SmartGuideLine(
     val position: Float,
 )
 
-data class PendingConflict(
-    val record: DiagramRecord,
-    val driveFileId: String,
-    val driveXml: String,
-    val driveModifiedTime: String,
-)
-
 data class TableCellRef(
     val cellId: String,
     val row: Int,
@@ -74,7 +67,6 @@ data class EditorUiState(
     val smartGuides: List<SmartGuideLine> = emptyList(),
     val isFullscreen: Boolean = true,
     val showLeftSidebar: Boolean = true,
-    val statusBanner: String? = null,
     val isBusy: Boolean = false,
 )
 
@@ -83,7 +75,6 @@ data class DriveUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val showConnectDialog: Boolean = false,
-    val pendingConflict: PendingConflict? = null,
 )
 
 data class ParsedCustomLibrary(

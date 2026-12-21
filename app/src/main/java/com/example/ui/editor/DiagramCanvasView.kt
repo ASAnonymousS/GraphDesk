@@ -65,7 +65,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class DragMode {
@@ -112,7 +111,7 @@ fun DiagramCanvasView(
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val portOffsetPx = with(density) { 20.dp.toPx() }
-    val rotateOffsetPx = with(density) { 34.dp.toPx() }
+    val rotateOffsetPx = with(density) { 54.dp.toPx() }
     val rotateRadiusPx = with(density) { 14.dp.toPx() }
     val rotateHitRadiusPx = with(density) { 28.dp.toPx() }
     val portVisualRadiusPx = with(density) { 6.5.dp.toPx() }
@@ -190,9 +189,9 @@ fun DiagramCanvasView(
                     val visibleIds = curPage.visibleLayerIds()
                     val lockedIds = curPage.lockedLayerIds()
                     val vertices = curPage.cells.filterIsInstance<VertexCell>()
-                        .filter { it.parentId in visibleIds && it.parentId !in lockedIds }
+                        .filter { it.parentId in visibleIds && it.parentId !in lockedIds && !it.locked }
                     val edges = curPage.cells.filterIsInstance<EdgeCell>()
-                        .filter { it.parentId in visibleIds && it.parentId !in lockedIds }
+                        .filter { it.parentId in visibleIds && it.parentId !in lockedIds && !it.locked }
                     val vertexMap = curPage.cells.filterIsInstance<VertexCell>().associateBy { it.id }
 
                     var dragMode = DragMode.NONE
@@ -1114,12 +1113,15 @@ private fun hitEdge(edges: List<EdgeCell>, vMap: Map<String, VertexCell>, pt: Po
 }
 
 /**
- * Draw.io-style orthogonal segment dragging:
- * - Moving a horizontal segment shifts it vertically; moving a vertical segment shifts it horizontally.
- * - Dragging an end segment attached to start or end automatically splits it into two segments with an elbow bend!
+ * Draw.io-style strictly orthogonal segment dragging:
+ * - Horizontal segment: locks Y to targetWorld.y while preserving free X span (never diagonal).
+ * - Vertical segment: locks X to targetWorld.x while preserving free Y span (never diagonal).
+ * - Always emits axis-aligned waypoints so start -> w1 -> ... -> end stays strictly 90°.
  */
 private fun shiftOrthoSegment(origPts: List<PointFData>, segIdx: Int, targetWorld: PointFData): List<PointFData> {
     if (origPts.size < 2 || segIdx !in 0 until origPts.lastIndex) return origPts.drop(1).dropLast(1)
+    val start = origPts.first()
+    val end = origPts.last()
     val a = origPts[segIdx]
     val b = origPts[segIdx + 1]
     val isHoriz = abs(b.x - a.x) >= abs(b.y - a.y)
@@ -1127,51 +1129,54 @@ private fun shiftOrthoSegment(origPts: List<PointFData>, segIdx: Int, targetWorl
 
     when {
         segIdx == 0 && segIdx + 1 == pts.lastIndex -> {
-            // Single segment edge -> split into 3 segments
             return if (isHoriz) {
                 val ny = targetWorld.y
-                listOf(PointFData(a.x, ny), PointFData(b.x, ny))
+                listOf(PointFData(start.x, ny), PointFData(end.x, ny))
             } else {
                 val nx = targetWorld.x
-                listOf(PointFData(nx, a.y), PointFData(nx, b.y))
+                listOf(PointFData(nx, start.y), PointFData(nx, end.y))
             }
         }
         segIdx == 0 -> {
-            // First segment attached to start: keep pts[0], insert elbow split
+            // Split first segment with strict right-angle elbow while pinning `start`
             if (isHoriz) {
                 val ny = targetWorld.y
                 val midX = (a.x + b.x) / 2f
-                val newB = PointFData(b.x, ny)
-                pts[1] = newB
-                pts.add(1, PointFData(midX, a.y))
-                pts.add(2, PointFData(midX, ny))
+                val shiftedEnd = PointFData(b.x, ny)
+                pts[1] = shiftedEnd
+                // Route start -> (midX, start.y) -> (midX, ny) -> (b.x, ny)
+                pts.add(1, PointFData(midX, ny))
+                pts.add(1, PointFData(midX, start.y))
             } else {
                 val nx = targetWorld.x
                 val midY = (a.y + b.y) / 2f
-                val newB = PointFData(nx, b.y)
-                pts[1] = newB
-                pts.add(1, PointFData(a.x, midY))
-                pts.add(2, PointFData(nx, midY))
+                val shiftedEnd = PointFData(nx, b.y)
+                pts[1] = shiftedEnd
+                // Route start -> (start.x, midY) -> (nx, midY) -> (nx, b.y)
+                pts.add(1, PointFData(nx, midY))
+                pts.add(1, PointFData(start.x, midY))
             }
         }
         segIdx == pts.lastIndex - 1 -> {
-            // Last segment attached to end: keep pts.last(), insert elbow split
+            // Split last segment with strict right-angle elbow while pinning `end`
             if (isHoriz) {
                 val ny = targetWorld.y
                 val midX = (a.x + b.x) / 2f
                 pts[segIdx] = PointFData(a.x, ny)
+                // Route (a.x, ny) -> (midX, ny) -> (midX, end.y) -> end
+                pts.add(segIdx + 1, PointFData(midX, end.y))
                 pts.add(segIdx + 1, PointFData(midX, ny))
-                pts.add(segIdx + 2, PointFData(midX, b.y))
             } else {
                 val nx = targetWorld.x
                 val midY = (a.y + b.y) / 2f
                 pts[segIdx] = PointFData(nx, a.y)
+                // Route (nx, a.y) -> (nx, midY) -> (end.x, midY) -> end
+                pts.add(segIdx + 1, PointFData(end.x, midY))
                 pts.add(segIdx + 1, PointFData(nx, midY))
-                pts.add(segIdx + 2, PointFData(b.x, midY))
             }
         }
         else -> {
-            // Interior segment: translate whole segment perpendicularly
+            // Interior segment: fix Y for horizontal or X for vertical, keeping adjacent segments orthogonal
             if (isHoriz) {
                 val ny = targetWorld.y
                 pts[segIdx] = PointFData(a.x, ny)

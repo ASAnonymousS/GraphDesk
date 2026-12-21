@@ -76,6 +76,7 @@ fun ShapeLibrarySheet(
     pinnedLibraryIds: Set<String>,
     customLibraries: List<ParsedCustomLibrary>,
     whiteBackground: Boolean,
+    isDark: Boolean = false,
     onInsertShape: (ShapeDef) -> Unit,
     onInsertCustomItem: (CustomLibraryItem) -> Unit,
     onOpenMoreShapes: () -> Unit,
@@ -91,6 +92,7 @@ fun ShapeLibrarySheet(
             pinnedLibraryIds = pinnedLibraryIds,
             customLibraries = customLibraries,
             whiteBackground = whiteBackground,
+            isDark = isDark,
             onInsertShape = onInsertShape,
             onInsertCustomItem = onInsertCustomItem,
             onOpenMoreShapes = onOpenMoreShapes,
@@ -107,6 +109,7 @@ fun ShapeLibraryPanelContent(
     pinnedLibraryIds: Set<String>,
     customLibraries: List<ParsedCustomLibrary>,
     whiteBackground: Boolean = false,
+    isDark: Boolean = false,
     onInsertShape: (ShapeDef) -> Unit,
     onInsertCustomItem: (CustomLibraryItem) -> Unit,
     onOpenMoreShapes: () -> Unit,
@@ -202,7 +205,7 @@ fun ShapeLibraryPanelContent(
                     }
                 } else {
                     items(rows) { rowShapes ->
-                        ShapeGridRow(rowShapes, whiteBackground, onInsertShape)
+                        ShapeGridRow(rowShapes, whiteBackground, isDark, onInsertShape)
                     }
                 }
             } else {
@@ -222,7 +225,7 @@ fun ShapeLibraryPanelContent(
                     if (expanded) {
                         val rows = lib.shapes.chunked(4)
                         items(rows.size, key = { idx -> "${lib.id}_row_$idx" }) { idx ->
-                            ShapeGridRow(rows[idx], whiteBackground, onInsertShape)
+                            ShapeGridRow(rows[idx], whiteBackground, isDark, onInsertShape)
                         }
                     }
                 }
@@ -366,6 +369,7 @@ private fun AccordionHeader(
 private fun ShapeGridRow(
     shapes: List<ShapeDef>,
     whiteBackground: Boolean,
+    isDark: Boolean,
     onInsertShape: (ShapeDef) -> Unit,
 ) {
     Row(
@@ -388,6 +392,7 @@ private fun ShapeGridRow(
             ) {
                 ShapePreviewIcon(
                     shapeDef = def,
+                    darkCanvas = isDark && !whiteBackground,
                     modifier = Modifier.fillMaxWidth().height(40.dp),
                 )
             }

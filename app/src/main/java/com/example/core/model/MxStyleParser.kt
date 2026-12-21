@@ -31,7 +31,7 @@ object MxStyleParser {
             "fontFamily", "align", "swimlane", "container", "image", "ellipse", "rhombus",
             "triangle", "text", "hexagon", "cloud", "actor", "note", "callout", "document",
             "cylinder", "mxgraph.flowchart.decision", "mxgraph.flowchart.terminator",
-            "gdP1", "gdP2", "gdApex",
+            "gdP1", "gdP2", "gdApex", "locked",
         )
 
         val shapeKey = detectShapeKey(map)
@@ -290,7 +290,7 @@ object MxStyleParser {
             "strokeColor", "strokeWidth", "dashed", "dashPattern", "edgeStyle",
             "curved", "startArrow", "endArrow", "fontColor", "fontSize",
             "fontFamily", "fontStyle", "labelBackgroundColor",
-            "exitX", "exitY", "entryX", "entryY", "gdLblX", "gdLblY",
+            "exitX", "exitY", "entryX", "entryY", "gdLblX", "gdLblY", "locked",
         )
         val strokeColor = normalizeColor(map["strokeColor"], default = "#475569")
         val strokeWidth = map["strokeWidth"]?.toFloatOrNull()?.coerceIn(0.5f, 10f) ?: 1.8f

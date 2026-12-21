@@ -41,11 +41,12 @@ fun DiagramThumbnail(
 @Composable
 fun ShapePreviewIcon(
     shapeDef: ShapeDef,
+    darkCanvas: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
         drawIntoCanvas { canvas ->
-            ShapeVectorRenderer.drawShapePreview(canvas.nativeCanvas, shapeDef, size.width, size.height)
+            ShapeVectorRenderer.drawShapePreview(canvas.nativeCanvas, shapeDef, size.width, size.height, darkCanvas = darkCanvas)
         }
     }
 }

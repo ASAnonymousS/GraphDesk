@@ -387,6 +387,7 @@ object MxFileCodec {
                                             labelOffsetX = styleMap["gdLblX"]?.toFloatOrNull() ?: 0f,
                                             labelOffsetY = styleMap["gdLblY"]?.toFloatOrNull() ?: 0f,
                                             style = MxStyleParser.toEdgeStyle(c.styleRaw),
+                                            locked = c.locked,
                                         )
                                     )
                                 }
@@ -403,6 +404,7 @@ object MxFileCodec {
                                             height = c.height.coerceAtLeast(20f),
                                             rotation = styleMap["rotation"]?.toFloatOrNull() ?: 0f,
                                             style = MxStyleParser.toCellStyle(c.styleRaw),
+                                            locked = c.locked,
                                             userObjectTag = c.userObjectTag,
                                             userAttributes = c.userAttributes,
                                         )
@@ -462,6 +464,7 @@ object MxFileCodec {
                     val styleStr = buildString {
                         append(MxStyleParser.fromCellStyle(cell.style))
                         if (cell.rotation != 0f) append("rotation=${cell.rotation.toInt()};")
+                        if (cell.locked) append("locked=1;")
                     }
                     sb.append(
                         """    <mxCell id="${esc(cell.id)}" value="${esc(cell.value)}" style="${esc(styleStr)}" vertex="1" parent="${esc(cell.parentId)}">"""
@@ -473,7 +476,10 @@ object MxFileCodec {
                     sb.append("\n    </mxCell>\n")
                 }
                 is EdgeCell -> {
-                    val styleStr = MxStyleParser.fromEdgeStyle(cell)
+                    val styleStr = buildString {
+                        append(MxStyleParser.fromEdgeStyle(cell))
+                        if (cell.locked) append("locked=1;")
+                    }
                     val srcAttr = cell.sourceId?.let { """ source="${esc(it)}"""" } ?: ""
                     val tgtAttr = cell.targetId?.let { """ target="${esc(it)}"""" } ?: ""
                     sb.append(

@@ -1,11 +1,9 @@
 package com.example.ui.editor
 
-import android.accounts.AccountManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,13 +16,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Polyline
@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.core.model.DiagramFileFormat
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.DriveUiState
 
@@ -72,17 +73,24 @@ fun ExportSheet(
     onSaveSvg: (includeBg: Boolean) -> Unit,
     onShareSvg: (includeBg: Boolean) -> Unit,
     onSavePdf: (allPages: Boolean) -> Unit,
+    onSaveFormat: (format: DiagramFileFormat) -> Unit = {},
+    onShareFormat: (format: DiagramFileFormat) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pngScale by remember { mutableIntStateOf(defaultScale) }
     var transparentBg by remember { mutableStateOf(false) }
     var pdfAllPages by remember { mutableStateOf(pageCount > 1) }
+    val extraFormats = remember {
+        DiagramFileFormat.entries.filter { it != DiagramFileFormat.SVG }
+    }
+    var selectedFormat by remember { mutableStateOf(DiagramFileFormat.EXCALIDRAW) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -168,6 +176,46 @@ fun ExportSheet(
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_pdf_button"),
             ) {
                 Text(if (pdfAllPages && pageCount > 1) "Save Multi-Page PDF" else "Save PDF")
+            }
+
+            HorizontalDivider()
+
+            // Additional Diagram Formats Section
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text("More Formats", style = MaterialTheme.typography.titleMedium)
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(extraFormats, key = { it.id }) { fmt ->
+                    FilterChip(
+                        selected = selectedFormat == fmt,
+                        onClick = { selectedFormat = fmt },
+                        label = { Text(".${fmt.extension}") },
+                        modifier = Modifier.testTag("export_format_chip_${fmt.id}"),
+                    )
+                }
+            }
+            Text(
+                text = selectedFormat.label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(
+                    onClick = { onSaveFormat(selectedFormat) },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("export_other_save_button"),
+                ) {
+                    Text("Save .${selectedFormat.extension}")
+                }
+                OutlinedButton(
+                    onClick = { onShareFormat(selectedFormat) },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("export_other_share_button"),
+                ) {
+                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share")
+                }
             }
         }
     }
@@ -285,35 +333,24 @@ fun XmlSourceDialog(
 fun ConnectDriveDialog(
     driveState: DriveUiState,
     linkedEmail: String = "",
-    onSelectAccount: (String) -> Unit = {},
     onLaunchAccountPicker: () -> Unit,
+    onConnectToken: (String) -> Unit = {},
     onDisconnect: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val deviceAccounts = remember(context) {
-        try {
-            AccountManager.get(context)
-                .getAccountsByType("com.google")
-                .map { it.name }
-                .distinct()
-        } catch (_: SecurityException) {
-            emptyList()
-        }
-    }
-    var manualEmail by remember { mutableStateOf("") }
+    var accessToken by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Choose Google Account") },
+        title = { Text("Google Drive Sync") },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
                 Text(
-                    text = "GraphDesk works 100% offline. Select a Google account below to link it for optional cloud workflows.",
+                    text = "GraphDesk works 100% offline. Pick a Google account from your device, or enter an optional OAuth access token to sync files directly with Google Drive.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -330,60 +367,31 @@ fun ConnectDriveDialog(
                         Text("Disconnect Account")
                     }
                 }
-                if (deviceAccounts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        deviceAccounts.forEach { email ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (email == linkedEmail) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSelectAccount(email) },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AccountCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = email,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = manualEmail,
-                        onValueChange = { manualEmail = it },
-                        label = { Text("Google email address") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("drive_manual_email_input"),
-                    )
-                    if (manualEmail.isNotBlank() && manualEmail.contains("@")) {
-                        Button(
-                            onClick = { onSelectAccount(manualEmail.trim()) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                        ) {
-                            Text("Link Account")
-                        }
-                    }
-                }
-                OutlinedButton(
+                Button(
                     onClick = onLaunchAccountPicker,
                     enabled = !driveState.isLoading,
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drive_connect_confirm_button"),
                 ) {
-                    Text("Open System Account Picker")
+                    Text("Choose Google Account")
+                }
+                HorizontalDivider()
+                Text(
+                    text = "Optional: OAuth Access Token",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                OutlinedTextField(
+                    value = accessToken,
+                    onValueChange = { accessToken = it },
+                    label = { Text("Paste Drive OAuth token") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("drive_token_input"),
+                )
+                FilledTonalButton(
+                    onClick = { onConnectToken(accessToken) },
+                    enabled = !driveState.isLoading && accessToken.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drive_token_connect_button"),
+                ) {
+                    Text(if (driveState.isLoading) "Connecting…" else "Connect with Token")
                 }
                 driveState.error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

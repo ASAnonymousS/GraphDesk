@@ -186,6 +186,7 @@ data class VertexCell(
     val height: Float = 64f,
     val rotation: Float = 0f,
     val style: CellStyle = CellStyle(),
+    val locked: Boolean = false,
     val userObjectTag: String? = null,
     val userAttributes: Map<String, String> = emptyMap(),
 ) : DiagramCell
@@ -206,6 +207,7 @@ data class EdgeCell(
     val labelOffsetX: Float = 0f,
     val labelOffsetY: Float = 0f,
     val style: EdgeStyle = EdgeStyle(),
+    val locked: Boolean = false,
 ) : DiagramCell
 
 data class DiagramLayer(

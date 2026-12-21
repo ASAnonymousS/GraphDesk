@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatAlignLeft
 import androidx.compose.material.icons.rounded.FormatAlignRight
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -112,6 +113,7 @@ fun StyleInspectorSheet(
     onResetEdgeLabel: (String) -> Unit = {},
     onBringFront: () -> Unit,
     onSendBack: () -> Unit,
+    onToggleLock: () -> Unit = {},
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -128,6 +130,7 @@ fun StyleInspectorSheet(
             onResetEdgeLabel = onResetEdgeLabel,
             onBringFront = onBringFront,
             onSendBack = onSendBack,
+            onToggleLock = onToggleLock,
             onDuplicate = onDuplicate,
             onDelete = onDelete,
             modifier = Modifier
@@ -151,6 +154,7 @@ fun StyleInspectorContent(
     onResetEdgeLabel: (String) -> Unit = {},
     onBringFront: () -> Unit,
     onSendBack: () -> Unit,
+    onToggleLock: () -> Unit = {},
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -183,6 +187,7 @@ fun StyleInspectorContent(
             onResetLabel = { onResetEdgeLabel(firstEdge.id) },
             onBringFront = onBringFront,
             onSendBack = onSendBack,
+            onToggleLock = onToggleLock,
             onDelete = onDelete,
             modifier = modifier,
         )
@@ -406,20 +411,48 @@ fun StyleInspectorContent(
                     HorizontalDivider()
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        FilledTonalButton(onClick = onBringFront, modifier = Modifier.weight(1f).height(48.dp)) {
+                        FilledTonalButton(
+                            onClick = onBringFront,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) {
                             Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Front")
                         }
-                        FilledTonalButton(onClick = onSendBack, modifier = Modifier.weight(1f).height(48.dp)) {
+                        FilledTonalButton(
+                            onClick = onSendBack,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) {
                             Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Back")
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onToggleLock,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("inspector_lock_button"),
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Lock Object")
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = onDuplicate, modifier = Modifier.weight(1f).height(48.dp)) {
+                        OutlinedButton(
+                            onClick = onDuplicate,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Copy")
@@ -529,6 +562,7 @@ private fun ConnectorInspectorBody(
     onResetLabel: () -> Unit,
     onBringFront: () -> Unit,
     onSendBack: () -> Unit,
+    onToggleLock: () -> Unit = {},
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -698,12 +732,36 @@ private fun ConnectorInspectorBody(
         HorizontalDivider()
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            FilledTonalButton(onClick = onBringFront, modifier = Modifier.weight(1f).height(48.dp)) {
+            FilledTonalButton(
+                onClick = onBringFront,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.weight(1f).height(48.dp),
+            ) {
                 Text("Front")
             }
-            FilledTonalButton(onClick = onSendBack, modifier = Modifier.weight(1f).height(48.dp)) {
+            FilledTonalButton(
+                onClick = onSendBack,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.weight(1f).height(48.dp),
+            ) {
                 Text("Back")
             }
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onToggleLock,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Lock Connector")
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(

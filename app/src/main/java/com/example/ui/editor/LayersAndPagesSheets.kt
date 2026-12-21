@@ -46,12 +46,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.core.model.DiagramCell
 import com.example.core.model.DiagramLayer
+import com.example.core.model.EdgeCell
+import com.example.core.model.VertexCell
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LayersSheet(
     layers: List<DiagramLayer>,
+    lockedCells: List<DiagramCell> = emptyList(),
     activeLayerId: String,
     onSelectActive: (String) -> Unit,
     onAddLayer: () -> Unit,
@@ -59,6 +65,8 @@ fun LayersSheet(
     onToggleLock: (String) -> Unit,
     onReorder: (String, Boolean) -> Unit,
     onDelete: (String) -> Unit,
+    onUnlockCell: (String) -> Unit = {},
+    onUnlockAllCells: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -79,7 +87,7 @@ fun LayersSheet(
             Spacer(Modifier.height(10.dp))
 
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(layers, key = { _, l -> l.id }) { idx, layer ->
@@ -129,6 +137,70 @@ fun LayersSheet(
                             if (layers.size > 1) {
                                 IconButton(onClick = { onDelete(layer.id) }) {
                                     Icon(Icons.Outlined.Delete, contentDescription = "Delete layer", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (lockedCells.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Locked Objects (${lockedCells.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    TextButton(
+                        onClick = onUnlockAllCells,
+                        modifier = Modifier.testTag("unlock_all_objects_button"),
+                    ) {
+                        Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Unlock All")
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(lockedCells, key = { _, c -> "lk_${c.id}" }) { _, cell ->
+                        val label = when (cell) {
+                            is VertexCell -> cell.value.ifBlank { cell.style.shapeKey.replace('_', ' ') }
+                            is EdgeCell -> cell.value.ifBlank { "Connector" }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { onUnlockCell(cell.id) }) {
+                                    Text("Unlock")
                                 }
                             }
                         }

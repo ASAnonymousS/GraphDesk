@@ -51,6 +51,9 @@ import com.example.core.model.StylusTool
 import com.example.core.model.ThemeMode
 import com.example.viewmodel.GraphDeskViewModel
 import com.example.viewmodel.ParsedCustomLibrary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -228,6 +231,15 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (settings.driveConnected && settings.driveLastSyncAt > 0L) {
+                                val formatted = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                                    .format(Date(settings.driveLastSyncAt))
+                                Text(
+                                    text = "Last synced: $formatted",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(4.dp))

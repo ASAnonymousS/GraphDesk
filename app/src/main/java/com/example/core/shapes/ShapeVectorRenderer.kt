@@ -7,14 +7,16 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.util.Base64
 import com.example.core.model.AnchorPort
 import com.example.core.model.ArrowType
 import com.example.core.model.BoundsF
 import com.example.core.model.DashStyle
-import com.example.core.model.DiagramCell
 import com.example.core.model.DiagramPage
 import com.example.core.model.EdgeCell
 import com.example.core.model.PointFData
@@ -197,7 +199,59 @@ object ShapeVectorRenderer {
         }
     }
 
-    fun drawShapePreview(canvas: Canvas, shapeDef: ShapeDef, width: Float, height: Float) {
+    fun drawShapePreview(
+        canvas: Canvas,
+        shapeDef: ShapeDef,
+        width: Float,
+        height: Float,
+        darkCanvas: Boolean = false,
+    ) {
+        val fgColor = if (darkCanvas) Color.parseColor("#E2E8F0") else Color.parseColor("#0F172A")
+        val subColor = if (darkCanvas) Color.parseColor("#94A3B8") else Color.parseColor("#475569")
+        // Render unmistakable crisp glyphs for stroke-less/fill-less text shapes
+        when (shapeDef.key) {
+            "text" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = fgColor
+                    textSize = min(width, height) * 0.66f
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+                }
+                val baseline = height / 2f - (p.descent() + p.ascent()) / 2f
+                canvas.drawText("T", width / 2f, baseline, p)
+                return
+            }
+            "heading" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = fgColor
+                    textSize = min(width, height) * 0.64f
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                }
+                val baseline = height / 2f - (p.descent() + p.ascent()) / 2f
+                canvas.drawText("H", width / 2f, baseline, p)
+                val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = subColor
+                    strokeWidth = 2f
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val y = height * 0.84f
+                canvas.drawLine(width * 0.28f, y, width * 0.72f, y, bar)
+                return
+            }
+            "label_plain" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = fgColor
+                    textSize = min(width, height) * 0.48f
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                }
+                val baseline = height / 2f - (p.descent() + p.ascent()) / 2f
+                canvas.drawText("Ab", width / 2f, baseline, p)
+                return
+            }
+        }
+
         val pad = min(width, height) * 0.08f
         val availW = (width - pad * 2f).coerceAtLeast(10f)
         val availH = (height - pad * 2f).coerceAtLeast(10f)
@@ -206,6 +260,7 @@ object ShapeVectorRenderer {
         val h = shapeDef.defaultHeight * scale
         val vx = (width - w) / 2f
         val vy = (height - h) / 2f
+        val strokePx = if (shapeDef.key in setOf("divider_h", "bracket_left", "bracket_right")) 2.4f else 1.9f
         val cell = VertexCell(
             id = "preview",
             value = "",
@@ -213,10 +268,10 @@ object ShapeVectorRenderer {
             y = vy,
             width = w,
             height = h,
-            style = shapeDef.toCellStyle().copy(strokeWidth = 1.9f / scale.coerceAtLeast(0.25f)),
+            style = shapeDef.toCellStyle().copy(strokeWidth = strokePx / scale.coerceAtLeast(0.25f)),
         )
         canvas.save()
-        drawVertex(canvas, cell, drawLabel = false, overrideStrokePx = 1.9f, darkCanvas = false)
+        drawVertex(canvas, cell, drawLabel = false, overrideStrokePx = strokePx, darkCanvas = darkCanvas)
         canvas.restore()
     }
 
@@ -1114,23 +1169,73 @@ object ShapeVectorRenderer {
         }
     }
 
-    /** Returns canonical polyline points [start, w1, ..., end] for orthogonal / straight edges. */
+    /**
+     * Returns canonical strictly orthogonal polyline points [start, ..., end] for elbow edges,
+     * or raw points for straight edges. Guarantees zero diagonal segments in ORTHOGONAL mode.
+     */
     fun computeOrthoPolyline(edge: EdgeCell, start: PointFData, end: PointFData): List<PointFData> {
         if (edge.style.routeMode == RouteMode.STRAIGHT) {
             return if (edge.waypoints.isNotEmpty()) listOf(start) + edge.waypoints + listOf(end) else listOf(start, end)
         }
-        if (edge.waypoints.isNotEmpty()) {
-            return listOf(start) + edge.waypoints + listOf(end)
+        if (edge.waypoints.isEmpty()) {
+            val dx = end.x - start.x
+            val dy = end.y - start.y
+            return if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+                val midX = start.x + dx / 2f
+                orthogonalize(listOf(start, PointFData(midX, start.y), PointFData(midX, end.y), end))
+            } else {
+                val midY = start.y + dy / 2f
+                orthogonalize(listOf(start, PointFData(start.x, midY), PointFData(end.x, midY), end))
+            }
         }
-        val dx = end.x - start.x
-        val dy = end.y - start.y
-        return if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
-            val midX = start.x + dx / 2f
-            listOf(start, PointFData(midX, start.y), PointFData(midX, end.y), end)
-        } else {
-            val midY = start.y + dy / 2f
-            listOf(start, PointFData(start.x, midY), PointFData(end.x, midY), end)
+        return orthogonalize(listOf(start) + edge.waypoints + listOf(end))
+    }
+
+    /** Inserts right-angle elbows between any two non-axis-aligned points and removes duplicates/collinear points. */
+    private fun orthogonalize(raw: List<PointFData>): List<PointFData> {
+        if (raw.size < 2) return raw
+        val eps = 0.75f
+        val out = mutableListOf<PointFData>()
+        out.add(raw.first())
+        for (i in 0 until raw.size - 1) {
+            val a = out.last()
+            val b = raw[i + 1]
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            if (kotlin.math.abs(dx) <= eps && kotlin.math.abs(dy) <= eps) continue
+            if (kotlin.math.abs(dx) > eps && kotlin.math.abs(dy) > eps) {
+                // Choose elbow orientation so interior segment axes are preserved cleanly
+                val next = raw.getOrNull(i + 2)
+                val nextIsHoriz = next != null && kotlin.math.abs(next.y - b.y) <= eps && kotlin.math.abs(next.x - b.x) > eps
+                val nextIsVert = next != null && kotlin.math.abs(next.x - b.x) <= eps && kotlin.math.abs(next.y - b.y) > eps
+                val corner = when {
+                    nextIsHoriz -> PointFData(a.x, b.y) // enter b vertically so next segment stays horizontal
+                    nextIsVert -> PointFData(b.x, a.y)  // enter b horizontally so next segment stays vertical
+                    else -> {
+                        val prev = out.getOrNull(out.lastIndex - 1)
+                        val prevIsHoriz = prev != null && kotlin.math.abs(prev.y - a.y) <= eps
+                        if (prevIsHoriz) PointFData(a.x, b.y) else PointFData(b.x, a.y)
+                    }
+                }
+                if (kotlin.math.abs(corner.x - a.x) > eps || kotlin.math.abs(corner.y - a.y) > eps) {
+                    out.add(corner)
+                }
+            }
+            out.add(b)
         }
+        // Collapse collinear intermediate vertices (keeping start & end)
+        if (out.size <= 2) return out
+        val clean = mutableListOf(out.first())
+        for (i in 1 until out.lastIndex) {
+            val prev = clean.last()
+            val cur = out[i]
+            val next = out[i + 1]
+            val sameX = kotlin.math.abs(prev.x - cur.x) <= eps && kotlin.math.abs(cur.x - next.x) <= eps
+            val sameY = kotlin.math.abs(prev.y - cur.y) <= eps && kotlin.math.abs(cur.y - next.y) <= eps
+            if (!sameX && !sameY) clean.add(cur)
+        }
+        clean.add(out.last())
+        return clean
     }
 
     /** Quadratic Bézier control point so curve passes through `midPoint` at t = 0.5. */
@@ -1234,13 +1339,16 @@ object ShapeVectorRenderer {
         }
 
         val path = buildEdgePath(edge, start, end)
-        canvas.drawPath(path, strokePaint)
 
-        // Exact curve & polyline tangent arrowheads
-        val (endFrom, endTo) = lastSegment(edge, start, end)
-        drawArrowHead(canvas, endFrom, endTo, edge.style.endArrow, strokeColor, sw)
-        val (startFrom, startTo) = firstSegment(edge, start, end)
-        drawArrowHead(canvas, startTo, startFrom, edge.style.startArrow, strokeColor, sw)
+        // Precompute connector label geometry so we can cleanly erase the line behind the text
+        var labelAnchor: PointFData? = null
+        var labelTextPaint: Paint? = null
+        var labelLines: List<String> = emptyList()
+        var labelLineHeight = 0f
+        var labelTotalH = 0f
+        var labelGapRect: RectF? = null
+        var labelHasBg = false
+        var labelBgColorInt = Color.TRANSPARENT
 
         if (drawLabel && edge.value.isNotBlank()) {
             val es = edge.style
@@ -1258,7 +1366,7 @@ object ShapeVectorRenderer {
                 es.fontFamily.contains("serif", true) || es.fontFamily.contains("georgia", true) -> Typeface.SERIF
                 else -> Typeface.SANS_SERIF
             }
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = effectiveTextColor(es.fontColor, hasBg, bgColorInt, darkCanvas)
                 textSize = es.fontSize
                 textAlign = Paint.Align.CENTER
@@ -1267,22 +1375,60 @@ object ShapeVectorRenderer {
                 isStrikeThruText = es.strikethrough
             }
             val lines = edge.value.split('\n')
-            val lh = textPaint.fontSpacing * 1.05f
-            val maxTw = lines.maxOfOrNull { textPaint.measureText(it) } ?: 0f
+            val lh = tp.fontSpacing * 1.05f
+            val maxTw = lines.maxOfOrNull { tp.measureText(it) } ?: 0f
             val totalH = lines.size * lh
-            if (hasBg) {
-                val pill = RectF(
-                    anchor.x - maxTw / 2f - 6f,
-                    anchor.y - totalH / 2f - 4f,
-                    anchor.x + maxTw / 2f + 6f,
-                    anchor.y + totalH / 2f + 4f,
-                )
-                canvas.drawRoundRect(pill, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColorInt })
+            val padX = 6f
+            val padY = 3.5f
+            labelAnchor = anchor
+            labelTextPaint = tp
+            labelLines = lines
+            labelLineHeight = lh
+            labelTotalH = totalH
+            labelHasBg = hasBg
+            labelBgColorInt = bgColorInt
+            labelGapRect = RectF(
+                anchor.x - maxTw / 2f - padX,
+                anchor.y - totalH / 2f - padY,
+                anchor.x + maxTw / 2f + padX,
+                anchor.y + totalH / 2f + padY,
+            )
+        }
+
+        val gap = labelGapRect
+        if (gap != null && !labelHasBg) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                canvas.save()
+                canvas.clipOutRect(gap)
+                canvas.drawPath(path, strokePaint)
+                canvas.restore()
+            } else {
+                val saveCount = canvas.saveLayer(null, null)
+                canvas.drawPath(path, strokePaint)
+                val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                }
+                canvas.drawRect(gap, clearPaint)
+                canvas.restoreToCount(saveCount)
             }
-            var ty = anchor.y - totalH / 2f + lh * 0.76f
-            lines.forEach { ln ->
-                canvas.drawText(ln, anchor.x, ty, textPaint)
-                ty += lh
+        } else {
+            canvas.drawPath(path, strokePaint)
+        }
+
+        // Exact curve & polyline tangent arrowheads
+        val (endFrom, endTo) = lastSegment(edge, start, end)
+        drawArrowHead(canvas, endFrom, endTo, edge.style.endArrow, strokeColor, sw)
+        val (startFrom, startTo) = firstSegment(edge, start, end)
+        drawArrowHead(canvas, startTo, startFrom, edge.style.startArrow, strokeColor, sw)
+
+        if (labelAnchor != null && labelTextPaint != null && gap != null) {
+            if (labelHasBg) {
+                canvas.drawRoundRect(gap, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = labelBgColorInt })
+            }
+            var ty = labelAnchor.y - labelTotalH / 2f + labelLineHeight * 0.76f
+            labelLines.forEach { ln ->
+                canvas.drawText(ln, labelAnchor.x, ty, labelTextPaint)
+                ty += labelLineHeight
             }
         }
     }

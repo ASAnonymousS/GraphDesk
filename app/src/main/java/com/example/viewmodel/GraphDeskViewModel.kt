@@ -5,12 +5,12 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.model.AppSettings
-import com.example.core.model.ArrowType
 import com.example.core.model.CanvasBgStyle
 import com.example.core.model.CellStyle
 import com.example.core.model.CustomLibraryItem
-import com.example.core.model.DashStyle
 import com.example.core.model.DiagramCell
+import com.example.core.model.DiagramFileFormat
+import com.example.core.model.DiagramFormatCodec
 import com.example.core.model.DiagramLayer
 import com.example.core.model.DiagramPage
 import com.example.core.model.EdgeCell
@@ -21,10 +21,8 @@ import com.example.core.model.MxDocument
 import com.example.core.model.MxFileCodec
 import com.example.core.model.MxStyleParser
 import com.example.core.model.PointFData
-import com.example.core.model.RouteMode
 import com.example.core.model.StylusTool
 import com.example.core.model.SyncState
-import com.example.core.model.TextAlignMode
 import com.example.core.model.ThemeMode
 import com.example.core.model.VertexCell
 import com.example.core.model.newCellId
@@ -159,7 +157,7 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                     emitToast("Opened ${rec.title}")
                 }
                 .onFailure {
-                    emitToast("Could not open file. Make sure it is a valid .drawio or .xml diagram.")
+                    emitToast("Could not open file. Unsupported or corrupted diagram format.")
                 }
         }
     }
@@ -230,10 +228,6 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
             repository.moveDiagramToFolder(diagramId, folderId)
             emitToast(if (folderId == null) "Moved out of folder" else "Moved to folder")
         }
-    }
-
-    fun toggleFullscreen() {
-        _editor.update { it.copy(isFullscreen = !it.isFullscreen) }
     }
 
     fun setFullscreen(fullscreen: Boolean) {
@@ -380,7 +374,7 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                 record = rec,
                 document = state.document,
                 compressed = settings.value.defaultCompressed,
-                markPendingDrive = rec.driveFileId != null,
+                markPendingDrive = settings.value.driveAutoSync && rec.driveFileId != null,
             )
             _editor.update { it.copy(record = saved) }
         }
@@ -562,7 +556,7 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         val updatedDoc = state.document.updatePage(state.document.activePageId) { page ->
             page.copy(
                 cells = page.cells.map { cell ->
-                    if (cell is VertexCell && cell.id in selected && cell.parentId !in locked) {
+                    if (cell is VertexCell && cell.id in selected && cell.parentId !in locked && !cell.locked) {
                         var nx = cell.x + dx
                         var ny = cell.y + dy
                         if (computeGuides && settings.value.smartGuides && selected.size == 1) {
@@ -782,25 +776,68 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun nudgeSelected(dx: Float, dy: Float, dw: Float = 0f, dh: Float = 0f) {
+    fun toggleLockSelected() {
         val selected = _editor.value.selectedCellIds
         if (selected.isEmpty()) return
+        val page = _editor.value.document.activePage
+        val selectedCells = page.cells.filter { it.id in selected }
+        val shouldLock = selectedCells.any { c ->
+            when (c) {
+                is VertexCell -> !c.locked
+                is EdgeCell -> !c.locked
+            }
+        }
         commitMutation { doc ->
-            doc.updatePage(doc.activePageId) { page ->
-                page.copy(
-                    cells = page.cells.map { c ->
-                        if (c is VertexCell && c.id in selected) {
-                            c.copy(
-                                x = c.x + dx,
-                                y = c.y + dy,
-                                width = (c.width + dw).coerceAtLeast(32f),
-                                height = (c.height + dh).coerceAtLeast(24f),
-                            )
-                        } else c
+            doc.updatePage(doc.activePageId) { p ->
+                p.copy(
+                    cells = p.cells.map { c ->
+                        when {
+                            c.id in selected && c is VertexCell -> c.copy(locked = shouldLock)
+                            c.id in selected && c is EdgeCell -> c.copy(locked = shouldLock)
+                            else -> c
+                        }
                     }
                 )
             }
         }
+        if (shouldLock) {
+            _editor.update { it.copy(selectedCellIds = emptySet()) }
+            emitToast("Locked ${selectedCells.size} object(s). Unlock from Layers.")
+        } else {
+            emitToast("Unlocked ${selectedCells.size} object(s)")
+        }
+    }
+
+    fun unlockCell(cellId: String) {
+        commitMutation { doc ->
+            doc.updatePage(doc.activePageId) { p ->
+                p.copy(
+                    cells = p.cells.map { c ->
+                        when {
+                            c.id == cellId && c is VertexCell -> c.copy(locked = false)
+                            c.id == cellId && c is EdgeCell -> c.copy(locked = false)
+                            else -> c
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    fun unlockAllCells() {
+        commitMutation { doc ->
+            doc.updatePage(doc.activePageId) { p ->
+                p.copy(
+                    cells = p.cells.map { c ->
+                        when (c) {
+                            is VertexCell -> if (c.locked) c.copy(locked = false) else c
+                            is EdgeCell -> if (c.locked) c.copy(locked = false) else c
+                        }
+                    }
+                )
+            }
+        }
+        emitToast("Unlocked all objects on page")
     }
 
     fun duplicateSelected() {
@@ -826,14 +863,24 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         val selected = _editor.value.selectedCellIds
         if (selected.isEmpty()) return
         val page = _editor.value.document.activePage
+        val unlockedSelected = page.cells.filter { c ->
+            c.id in selected && !when (c) {
+                is VertexCell -> c.locked
+                is EdgeCell -> c.locked
+            }
+        }.map { it.id }.toSet()
+        if (unlockedSelected.isEmpty()) {
+            emitToast("Selected object(s) are locked. Unlock in Layers first.")
+            return
+        }
         lastDeletedCells = page.cells.filter { c ->
-            c.id in selected || (c is EdgeCell && (c.sourceId in selected || c.targetId in selected))
+            c.id in unlockedSelected || (c is EdgeCell && (c.sourceId in unlockedSelected || c.targetId in unlockedSelected))
         }
         commitMutation { doc ->
             doc.updatePage(doc.activePageId) { p ->
                 p.copy(
                     cells = p.cells.filterNot { c ->
-                        c.id in selected || (c is EdgeCell && (c.sourceId in selected || c.targetId in selected))
+                        c.id in unlockedSelected || (c is EdgeCell && (c.sourceId in unlockedSelected || c.targetId in unlockedSelected))
                     }
                 )
             }
@@ -862,24 +909,6 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                 val rest = page.cells.filterNot { it.id in selected }
                 val moved = page.cells.filter { it.id in selected }
                 page.copy(cells = moved + rest)
-            }
-        }
-    }
-
-    fun moveSelectedToLayer(layerId: String) {
-        val selected = _editor.value.selectedCellIds
-        if (selected.isEmpty()) return
-        commitMutation { doc ->
-            doc.updatePage(doc.activePageId) { page ->
-                page.copy(
-                    cells = page.cells.map { c ->
-                        when {
-                            c.id in selected && c is VertexCell -> c.copy(parentId = layerId)
-                            c.id in selected && c is EdgeCell -> c.copy(parentId = layerId)
-                            else -> c
-                        }
-                    }
-                )
             }
         }
     }
@@ -956,15 +985,6 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
         commitMutation { doc ->
             doc.updatePage(doc.activePageId) { p ->
                 p.copy(layers = p.layers.map { if (it.id == layerId) it.copy(locked = !it.locked) else it })
-            }
-        }
-    }
-
-    fun renameLayer(layerId: String, newName: String) {
-        val clean = newName.trim().ifEmpty { return }
-        commitMutation { doc ->
-            doc.updatePage(doc.activePageId) { p ->
-                p.copy(layers = p.layers.map { if (it.id == layerId) it.copy(name = clean) else it })
             }
         }
     }
@@ -1121,6 +1141,43 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                 val name = "${ExportManager.sanitizeFileName(_editor.value.document.title)}.drawio"
                 ExportManager.shareBytes(getApplication(), name, "application/xml", xml.toByteArray(Charsets.UTF_8))
             }.onFailure { emitToast("Could not share .drawio file.") }
+        }
+    }
+
+    fun exportFormatToUri(
+        uri: Uri,
+        format: DiagramFileFormat,
+        compressedXml: Boolean = settings.value.defaultCompressed,
+        includeSvgBg: Boolean = true,
+    ) {
+        viewModelScope.launch {
+            _editor.update { it.copy(isBusy = true) }
+            runCatching {
+                val bytes = DiagramFormatCodec.exportToBytes(_editor.value.document, format, compressedXml, includeSvgBg)
+                repository.writeToSafUri(uri, bytes)
+            }.onSuccess {
+                emitToast("Exported ${format.label}")
+                _editor.update { it.copy(openSheet = EditorSheet.NONE) }
+            }.onFailure {
+                emitToast("Failed to export ${format.label}.")
+            }
+            _editor.update { it.copy(isBusy = false) }
+        }
+    }
+
+    fun shareFormat(
+        format: DiagramFileFormat,
+        compressedXml: Boolean = settings.value.defaultCompressed,
+        includeSvgBg: Boolean = true,
+    ) {
+        viewModelScope.launch {
+            _editor.update { it.copy(isBusy = true) }
+            runCatching {
+                val bytes = DiagramFormatCodec.exportToBytes(_editor.value.document, format, compressedXml, includeSvgBg)
+                val name = "${ExportManager.sanitizeFileName(_editor.value.document.title)}.${format.extension}"
+                ExportManager.shareBytes(getApplication(), name, format.mimeType, bytes)
+            }.onFailure { emitToast("Could not share ${format.label}.") }
+            _editor.update { it.copy(isBusy = false) }
         }
     }
 
@@ -1298,28 +1355,6 @@ class GraphDeskViewModel(application: Application) : AndroidViewModel(applicatio
                     emitToast(err.message ?: "Drive sync failed — changes saved locally.")
                 }
             _editor.update { it.copy(isBusy = false) }
-        }
-    }
-
-    fun resolveConflictKeepLocal() {
-        _drive.update { it.copy(pendingConflict = null) }
-        syncCurrentToDrive()
-    }
-
-    fun resolveConflictPullDrive() {
-        val conflict = _drive.value.pendingConflict ?: return
-        viewModelScope.launch {
-            runCatching {
-                val doc = MxFileCodec.decode(conflict.driveXml, fallbackTitle = conflict.record.title)
-                val updated = conflict.record.copy(
-                    driveModifiedTime = conflict.driveModifiedTime,
-                    syncState = SyncState.SYNCED.name,
-                    autosaveXml = conflict.driveXml,
-                )
-                repository.upsertRecord(updated)
-                loadIntoEditor(updated, doc, markDirty = false)
-            }
-            _drive.update { it.copy(pendingConflict = null) }
         }
     }
 
